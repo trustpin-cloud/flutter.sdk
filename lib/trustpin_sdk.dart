@@ -528,7 +528,8 @@ class TrustPin {
 
   /// The attestation headers to add to a request for [url], for HTTP clients
   /// other than [TrustPinHttpClient] and [TrustPinDioAdapter], which add
-  /// them automatically.
+  /// them automatically. TrustPin does not pin those other clients: only
+  /// [TrustPinHttpClient] and [TrustPinDioAdapter] are pinned.
   ///
   /// The headers come from the app attestation provider registered on this
   /// instance by the `trustpin_attest` package. Without it, for a non-HTTPS

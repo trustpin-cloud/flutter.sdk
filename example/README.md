@@ -9,19 +9,30 @@ tabs as the native SDKs' sample apps.
 **Pinning tab**
 - **TrustPin Configuration**: set up pinning with inline credentials, or from
   the native bundle file (`TrustPin-Info.plist`, `trustpin.json`).
-- **Connection Testing**: an HTTPS GET through `TrustPinHttpClient`, which
-  checks the host with `validateConnection` first (the request itself is not
-  pinned).
+- **Connection Testing**: an HTTPS GET through a pinned client, chosen with
+  the **http / Dio** selector: `TrustPinHttpClient` (`package:http`) or Dio
+  with `TrustPinDioAdapter`. Both send the request through the platform's HTTP
+  client, and TrustPin verifies the server in the TLS handshake of the
+  request's own connection and of every redirect hop. A refused server fails
+  the request with its code (`PINS_MISMATCH`, `PLATFORM_TRUST_FAILED`, ...).
+- **Validate Host**: `TrustPin.validateConnection` on the host and port of the
+  test URL (the host only, never the URL).
+- **Last Verification**: how the latest verification was decided: accepted,
+  the kind of pin that matched and the certificate authority coverage, from
+  `validateConnection` or from `TrustPin.verificationOutcomes` (one event per
+  verification, the test request's handshakes included).
 - **Pinning Log**: the sample's steps, pin-validation events
-  (`TrustPin.validationEvents`) and the SDK's own log (`TrustPin.logs`).
+  (`TrustPin.validationEvents`), verification outcomes and the SDK's own log
+  (`TrustPin.logs`).
 
 **Attestation tab**
 - **Set Up Attestation**: `TrustPinAttest.shared.setupWithNativeBundle()`,
   tokens bound to the `Authorization` header, and a prefetch.
 - **Call Protected Endpoint**: signs in to the sample API (`POST /login`), then
-  calls `GET /home` with the bearer token. `TrustPinHttpClient` adds the
-  `TrustPin-Attestation` header; the card shows the HTTP status, whether the
-  header was attached, and what the API verified.
+  calls `GET /home` with the bearer token, through `TrustPinHttpClient`
+  (pinned), which adds the `TrustPin-Attestation` header natively; the card
+  shows the HTTP status, whether the API received the header, and what it
+  verified.
 - **Sensitive Call (Token + Assertion)**: posts `POST /transfer` with the
   token and `TrustPinAttest.shared.assertionHeaders(...)` over the SHA-256 of
   the body; the API checks the assertion with the verifier.
@@ -141,8 +152,19 @@ target (`MACOSX_DEPLOYMENT_TARGET` 13.0, `IPHONEOS_DEPLOYMENT_TARGET` 15.0 in
 this sample) only when it builds, `--config-only` included; `flutter pub get`
 resets it to Flutter's default.
 
-The macOS Runner signs with your Apple Development certificate (the App Attest
-entitlement requires it).
+## macOS signing
+
+The macOS Runner signs Debug, Profile and Release with a development team
+(`DEVELOPMENT_TEAM`, automatic signing with an Apple Development
+certificate). TrustPin 8.0.0 needs it on macOS: the app must be signed with
+the application identifier entitlement of its own App ID, which a
+provisioning profile gives. Signed ad hoc, setup fails with
+`CONFIG_INTEGRITY_FAILED` and every pinned request is refused. The App Attest
+entitlement needs the same signing. To run the sample under your own team,
+change the team and bundle ID of the Runner target in Xcode.
+
+CI builds the macOS Runner unsigned (`CODE_SIGNING_ALLOWED=NO`), which checks
+that it compiles; an unsigned build does not run TrustPin setup successfully.
 
 ## Note
 

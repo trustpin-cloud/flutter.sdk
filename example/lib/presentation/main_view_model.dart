@@ -5,11 +5,13 @@ import 'package:trustpin_sdk/trustpin_sdk.dart';
 
 import '../domain/model/domain_error.dart';
 import '../domain/model/pinning_credentials.dart';
+import '../domain/model/verification_report.dart';
 import '../domain/repository/configuration_repository.dart';
 import '../domain/repository/logger.dart';
 import '../domain/usecase/configure_pinning_from_bundle_use_case.dart';
 import '../domain/usecase/configure_pinning_use_case.dart';
 import '../domain/usecase/test_pinned_connection_use_case.dart';
+import '../domain/usecase/validate_host_use_case.dart';
 import 'log_entry.dart';
 import 'ui_action.dart';
 import 'ui_log_sink.dart';
@@ -23,6 +25,7 @@ typedef ConfigureFromBundleFactory =
     ConfigurePinningFromBundleUseCase Function(Logger logger);
 typedef TestConnectionFactory =
     TestPinnedConnectionUseCase Function(Logger logger);
+typedef ValidateHostFactory = ValidateHostUseCase Function(Logger logger);
 
 /// Orchestrates the Pinning tab's use cases. Holds the canonical
 /// [UiState] and exposes a single [dispatch] entry point — the widget tree
@@ -32,6 +35,7 @@ class MainViewModel extends ChangeNotifier {
   final ConfigureFactory _configure;
   final ConfigureFromBundleFactory _configureFromBundle;
   final TestConnectionFactory _testConnection;
+  final ValidateHostFactory _validateHost;
 
   UiState _state = UiState.initial;
 
@@ -51,20 +55,35 @@ class MainViewModel extends ChangeNotifier {
   /// next to it.
   late final StreamSubscription<TrustPinLogEvent> _sdkLogs;
 
+  /// How each verification was decided (`TrustPin.verificationOutcomes`):
+  /// one event per verification, including the handshakes of the pinned
+  /// requests, with the matched pin kind and the CA coverage.
+  late final StreamSubscription<TrustPinOutcomeEvent> _outcomes;
+
+  /// The streams default to the SDK's; tests pass their own.
   MainViewModel({
     required ConfigurationRepository configurationRepository,
     required ConfigureFactory configure,
     required ConfigureFromBundleFactory configureFromBundle,
     required TestConnectionFactory testConnection,
+    required ValidateHostFactory validateHost,
+    Stream<TrustPinValidationEvent>? validationEvents,
+    Stream<TrustPinOutcomeEvent>? verificationOutcomes,
+    Stream<TrustPinLogEvent>? sdkLogs,
   }) : _configurationRepository = configurationRepository,
        _configure = configure,
        _configureFromBundle = configureFromBundle,
-       _testConnection = testConnection {
-    _validationEvents = TrustPin.validationEvents.listen(
+       _testConnection = testConnection,
+       _validateHost = validateHost {
+    _validationEvents = (validationEvents ?? TrustPin.validationEvents).listen(
       _onValidationEvent,
       onError: (Object e) => _logSink.error('Validation event stream: $e'),
     );
-    _sdkLogs = TrustPin.logs.listen(
+    _outcomes = (verificationOutcomes ?? TrustPin.verificationOutcomes).listen(
+      _onOutcome,
+      onError: (Object e) => _logSink.error('Outcome stream: $e'),
+    );
+    _sdkLogs = (sdkLogs ?? TrustPin.logs).listen(
       _onSdkLog,
       onError: (Object e) => _logSink.error('SDK log stream: $e'),
     );
@@ -87,6 +106,16 @@ class MainViewModel extends ChangeNotifier {
     }
   }
 
+  void _onOutcome(TrustPinOutcomeEvent event) {
+    final report = VerificationReport(
+      domain: event.domain,
+      outcome: event.outcome,
+      source: VerificationSource.outcomeStream,
+    );
+    _logSink.info('Verification outcome for ${report.summary}');
+    _update((s) => s.copyWith(lastVerification: report));
+  }
+
   void _onSdkLog(TrustPinLogEvent event) {
     final message = '[TrustPinKit] ${event.message}';
     switch (event.level) {
@@ -102,6 +131,7 @@ class MainViewModel extends ChangeNotifier {
   @override
   void dispose() {
     _validationEvents.cancel();
+    _outcomes.cancel();
     _sdkLogs.cancel();
     super.dispose();
   }
@@ -112,8 +142,12 @@ class MainViewModel extends ChangeNotifier {
         await _handleConfigure(action);
       case ConfigureFromBundleAction():
         await _handleConfigureFromBundle();
+      case SelectClientAction():
+        _update((s) => s.copyWith(client: action.client));
       case TestConnectionAction():
         await _handleTestConnection(action.url);
+      case ValidateHostAction():
+        await _handleValidateHost(action.url);
       case ClearLogAction():
         _update((s) => s.copyWith(logEntries: const <LogEntry>[]));
         _logSink.info('Welcome to TrustPin Flutter Sample');
@@ -180,7 +214,7 @@ class MainViewModel extends ChangeNotifier {
   Future<void> _handleTestConnection(String url) async {
     _update((s) => s.copyWith(isWorking: true, status: Status.testing));
     try {
-      await _testConnection(_logSink).call(url);
+      await _testConnection(_logSink).call(url, _state.client);
       _update(
         (s) => s.copyWith(
           isWorking: false,
@@ -199,8 +233,31 @@ class MainViewModel extends ChangeNotifier {
     }
   }
 
+  Future<void> _handleValidateHost(String url) async {
+    _update((s) => s.copyWith(isWorking: true, status: Status.testing));
+    try {
+      final report = await _validateHost(_logSink).call(url);
+      _update(
+        (s) => s.copyWith(
+          isWorking: false,
+          status: Status.configured,
+          lastVerification: report,
+          transientMessage: 'Server accepted by validateConnection',
+        ),
+      );
+    } on DomainError catch (e) {
+      _update(
+        (s) => s.copyWith(
+          isWorking: false,
+          status: s.isConfigured ? Status.configured : Status.notConfigured,
+          transientMessage: _messageFor(e),
+        ),
+      );
+    }
+  }
+
   String _messageFor(DomainError e) => switch (e) {
-    PinningError() => 'TrustPin validation failed: ${e.message}',
+    PinningError(:final code) => 'TrustPin refused the server: $code',
     AttestationError() => 'Attestation failed: ${e.message}',
     NetworkError() => 'Connection failed: ${e.message}',
     ValidationError() => e.message,

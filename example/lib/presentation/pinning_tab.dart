@@ -3,13 +3,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../domain/model/http_client_kind.dart';
+import '../domain/model/verification_report.dart';
+
 import 'main_view_model.dart';
 import 'shared_widgets.dart';
 import 'ui_action.dart';
 import 'ui_state.dart';
 
-/// The Pinning tab: configuration, connection testing and the pinning log,
-/// as in the native samples.
+/// The Pinning tab: configuration, connection testing through the pinned
+/// clients, the last verification outcome and the pinning log, as in the
+/// native samples.
 class PinningTab extends StatefulWidget {
   const PinningTab({super.key});
 
@@ -76,6 +80,8 @@ class _PinningTabState extends State<PinningTab> {
           ),
           const SizedBox(height: 16),
           _ConnectionCard(state: state, testUrlController: _testUrlController),
+          const SizedBox(height: 16),
+          VerificationCard(report: state.lastVerification),
           const SizedBox(height: 16),
           LogPanel(
             title: 'Pinning Log',
@@ -299,6 +305,30 @@ class _ConnectionCard extends StatelessWidget {
     return SectionCard(
       title: 'Connection Testing',
       children: [
+        Text('Pinned client', style: caption),
+        const SizedBox(height: 8),
+        SizedBox(
+          width: double.infinity,
+          child: SegmentedButton<HttpClientKind>(
+            segments: [
+              for (final kind in HttpClientKind.values)
+                ButtonSegment(value: kind, label: Text(kind.label)),
+            ],
+            selected: {state.client},
+            onSelectionChanged: state.isWorking
+                ? null
+                : (selection) =>
+                      viewModel.dispatch(SelectClientAction(selection.single)),
+          ),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          'The request goes through ${state.client.className}: TrustPin '
+          'verifies the server in the TLS handshake of the request\'s own '
+          'connection, and of every redirect hop.',
+          style: caption,
+        ),
+        const SizedBox(height: 16),
         LabeledField(
           label: 'Test URL (GET)',
           controller: testUrlController,
@@ -313,18 +343,45 @@ class _ConnectionCard extends StatelessWidget {
         const SizedBox(height: 16),
         ListenableBuilder(
           listenable: testUrlController,
-          builder: (context, _) => WideButton(
-            label: 'Test Connection',
-            busy: state.isWorking && state.status == Status.testing,
-            onPressed:
+          builder: (context, _) {
+            final enabled =
                 state.isConfigured &&
-                    !state.isWorking &&
-                    testUrlController.text.trim().isNotEmpty
-                ? () => viewModel.dispatch(
-                    TestConnectionAction(testUrlController.text),
-                  )
-                : null,
-          ),
+                !state.isWorking &&
+                testUrlController.text.trim().isNotEmpty;
+            return Column(
+              children: [
+                WideButton(
+                  label: 'Test Connection',
+                  busy: state.isWorking && state.status == Status.testing,
+                  onPressed: enabled
+                      ? () => viewModel.dispatch(
+                          TestConnectionAction(testUrlController.text),
+                        )
+                      : null,
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton(
+                    onPressed: enabled
+                        ? () => viewModel.dispatch(
+                            ValidateHostAction(testUrlController.text),
+                          )
+                        : null,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: trustPinGreen,
+                      padding: const EdgeInsets.all(14),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      side: const BorderSide(color: trustPinGreen),
+                    ),
+                    child: const Text('Validate Host (validateConnection)'),
+                  ),
+                ),
+              ],
+            );
+          },
         ),
         const SizedBox(height: 8),
         SizedBox(
@@ -342,6 +399,86 @@ class _ConnectionCard extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// The latest verification outcome the SDK reported: whether the server was
+/// accepted, which kind of pin matched and whether the domain's certificate
+/// authority policy matched.
+class VerificationCard extends StatelessWidget {
+  final VerificationReport? report;
+
+  const VerificationCard({super.key, required this.report});
+
+  @override
+  Widget build(BuildContext context) {
+    final caption = Theme.of(
+      context,
+    ).textTheme.bodySmall?.copyWith(color: Colors.grey[600]);
+    final report = this.report;
+    return SectionCard(
+      title: 'Last Verification',
+      children: [
+        if (report == null)
+          Text(
+            'No verification yet. Send a test request or validate a host.',
+            style: caption,
+          )
+        else ...[
+          _OutcomeRow(label: 'Domain', value: report.domain),
+          _OutcomeRow(
+            label: 'Accepted',
+            value: report.outcome.isAccepted ? 'yes' : 'no',
+          ),
+          _OutcomeRow(
+            label: 'Matched pin',
+            value: report.outcome.matchedPin.name,
+          ),
+          _OutcomeRow(
+            label: 'CA coverage',
+            value: report.outcome.caCoverage.name,
+          ),
+          _OutcomeRow(
+            label: 'Reported by',
+            value: switch (report.source) {
+              VerificationSource.validateConnection => 'validateConnection',
+              VerificationSource.outcomeStream => 'verificationOutcomes',
+            },
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _OutcomeRow extends StatelessWidget {
+  final String label;
+  final String value;
+
+  const _OutcomeRow({required this.label, required this.value});
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 110,
+            child: Text(
+              label,
+              style: Theme.of(
+                context,
+              ).textTheme.bodySmall?.copyWith(color: Colors.grey[600]),
+            ),
+          ),
+          Expanded(
+            child: Text(value, style: const TextStyle(fontFamily: 'monospace')),
+          ),
+        ],
+      ),
     );
   }
 }

@@ -1,0 +1,5 @@
+# The native transport's channel is an implementation detail of
+# TrustPinHttpClient and TrustPinDioAdapter: not exported and not documented.
+dartdoc:
+  exclude:
+    - 'package:trustpin_sdk/http/transport_channel.dart'

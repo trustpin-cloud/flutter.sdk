@@ -54,7 +54,7 @@
 
     <section class="multi-line-signature">
       
-<span class="returntype"><a href="https://api.flutter.dev/flutter/dart-async/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter">void</span>&gt;</span></span>
+<span class="returntype"><a href="https://api.flutter.dev/flutter/dart-async/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://api.flutter.dev/flutter/dart-core/Map-class.html">Map</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://api.flutter.dev/flutter/dart-core/Object-class.html">Object</a>?</span>, <span class="type-parameter"><a href="https://api.flutter.dev/flutter/dart-core/Object-class.html">Object</a>?</span>&gt;</span></span>&gt;</span></span>
 <span class="name ">validateConnection</span>(<wbr><ol class="parameter-list"> <li><span class="parameter" id="validateConnection-param-host"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/String-class.html">String</a></span> <span class="parameter-name">host</span>, {</span></li>
 <li><span class="parameter" id="validateConnection-param-port"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/int-class.html">int</a></span> <span class="parameter-name">port</span> = <span class="default-value">443</span>, </span></li>
 <li><span class="parameter" id="validateConnection-param-timeoutMs"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/int-class.html">int</a>?</span> <span class="parameter-name">timeoutMs</span>, </span></li>
@@ -66,20 +66,22 @@
     </section>
     
 <section class="desc markdown">
-  <p>Atomically validates that <code>host</code>:<code>port</code> presents a certificate matching
-the configured pins. The platform composes <code>fetchCertificate</code> and
-<code>verify</code> inside a single channel call, so the certificate never enters
-the Dart isolate.</p>
-<p>When <code>timeoutMs</code> is non-null and positive, the platform throws
-<code>FETCH_CERTIFICATE_TIMEOUT</code> if the combined operation exceeds it.
-When <code>instanceId</code> is null, the global default instance is used.</p>
+  <p>Calls the native <code>validateConnection(host, port[, timeout])</code>: the native
+SDK connects to <code>host</code>:<code>port</code> and runs platform trust, the host name
+check and the pin check on that connection.</p>
+<p>Completes with the outcome in its platform form,
+<code>{isAccepted: bool, matchedPin: String, caCoverage: String}</code>; a refused
+server completes with an error. When <code>timeoutMs</code> is non-null it is
+sent as is (the native side uses its default for a non-positive value
+and clamps the rest to 10–120 s); when null the key is omitted. When
+<code>instanceId</code> is null, the global default instance is used.</p>
 </section>
 
 
     
 <section class="summary source-code" id="source">
   <h2><span>Implementation</span></h2>
-  <pre class="language-dart"><code class="language-dart">Future&lt;void&gt; validateConnection(
+  <pre class="language-dart"><code class="language-dart">Future&lt;Map&lt;Object?, Object?&gt;&gt; validateConnection(
   String host, {
   int port = 443,
   int? timeoutMs,
@@ -114,7 +116,7 @@ When <code>instanceId</code> is null, the global default instance is used.</p>
 <footer>
   <span class="no-break">
     trustpin_sdk
-      7.1.1
+      8.0.0
   </span>
   
 </footer>

@@ -224,8 +224,37 @@ check. Treat as a hard stop and do not retry blindly.
 
 </dt>
 <dd>
-  Returns true if a certificate fetch or configuration wait exceeded its
-timeout.
+  Returns true if <code>TrustPin.validateConnection</code>, <code>TrustPin.awaitConfiguration</code>
+or a configuration wait during a handshake exceeded its time limit. The
+name is kept from 7.x for compatibility.
+  <div class="features"><span class="feature">no setter</span></div>
+
+</dd>
+
+        <dt id="isHandshakeRejected" class="property">
+  <span class="name"><a href="../trustpin_exception/TrustPinException/isHandshakeRejected.html">isHandshakeRejected</a></span>
+  <span class="signature">&#8594; <a href="https://api.flutter.dev/flutter/dart-core/bool-class.html">bool</a></span>
+  
+
+</dt>
+<dd>
+  Returns true if TrustPin refused the server during the TLS handshake of
+a request sent through the plugin's native HTTP transport, and the
+platform did not report a more precise reason.
+  <div class="features"><span class="feature">no setter</span></div>
+
+</dd>
+
+        <dt id="isInsecureRedirect" class="property">
+  <span class="name"><a href="../trustpin_exception/TrustPinException/isInsecureRedirect.html">isInsecureRedirect</a></span>
+  <span class="signature">&#8594; <a href="https://api.flutter.dev/flutter/dart-core/bool-class.html">bool</a></span>
+  
+
+</dt>
+<dd>
+  Returns true if a request sent through the plugin's native HTTP
+transport was redirected from <code>https</code> to plain <code>http</code>. The redirect is
+refused before anything is sent to the <code>http</code> URL.
   <div class="features"><span class="feature">no setter</span></div>
 
 </dd>
@@ -249,7 +278,8 @@ timeout.
 
 </dt>
 <dd>
-  Returns true if the supplied certificate could not be parsed.
+  Returns true if the host or port is not usable, or the connection failed
+before the server presented a certificate.
   <div class="features"><span class="feature">no setter</span></div>
 
 </dd>
@@ -276,6 +306,19 @@ Android only; iOS/macOS never produce this code.
 </dt>
 <dd>
   Returns true if the certificate was rejected for the given domain.
+  <div class="features"><span class="feature">no setter</span></div>
+
+</dd>
+
+        <dt id="isPlatformTrustFailed" class="property">
+  <span class="name"><a href="../trustpin_exception/TrustPinException/isPlatformTrustFailed.html">isPlatformTrustFailed</a></span>
+  <span class="signature">&#8594; <a href="https://api.flutter.dev/flutter/dart-core/bool-class.html">bool</a></span>
+  
+
+</dt>
+<dd>
+  Returns true if the system does not trust the server's certificate
+chain, or the certificate is not valid for the host.
   <div class="features"><span class="feature">no setter</span></div>
 
 </dd>
@@ -434,7 +477,7 @@ Android only; iOS/macOS never produce this code.
 <footer>
   <span class="no-break">
     trustpin_sdk
-      7.1.1
+      8.0.0
   </span>
   
 </footer>

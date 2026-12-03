@@ -65,7 +65,7 @@
   <p>The shared (default) TrustPin instance.</p>
 <p>Use this for most applications that only need a single pinning configuration.</p>
 <pre class="language-dart"><code class="language-dart">await TrustPin.shared.setup(config);
-await TrustPin.shared.verify('api.example.com', pem);
+await TrustPin.shared.validateConnection('api.example.com');
 </code></pre>
 </section>
 
@@ -101,7 +101,7 @@ await TrustPin.shared.verify('api.example.com', pem);
 <footer>
   <span class="no-break">
     trustpin_sdk
-      7.1.1
+      8.0.0
   </span>
   
 </footer>

@@ -1,3 +1,5 @@
+import '../domain/model/http_client_kind.dart';
+import '../domain/model/verification_report.dart';
 import 'log_entry.dart';
 
 /// Single source of truth the screen renders. The ViewModel emits one of
@@ -10,12 +12,21 @@ class UiState {
   final List<LogEntry> logEntries;
   final String? transientMessage;
 
+  /// The pinned client the test request is sent with.
+  final HttpClientKind client;
+
+  /// The latest verification the SDK reported, from `validateConnection` or
+  /// from `TrustPin.verificationOutcomes`.
+  final VerificationReport? lastVerification;
+
   const UiState({
     required this.status,
     required this.isConfigured,
     required this.isWorking,
     required this.logEntries,
     this.transientMessage,
+    this.client = HttpClientKind.http,
+    this.lastVerification,
   });
 
   static const initial = UiState(
@@ -32,6 +43,8 @@ class UiState {
     List<LogEntry>? logEntries,
     String? transientMessage,
     bool clearTransientMessage = false,
+    HttpClientKind? client,
+    VerificationReport? lastVerification,
   }) {
     return UiState(
       status: status ?? this.status,
@@ -41,6 +54,8 @@ class UiState {
       transientMessage: clearTransientMessage
           ? null
           : (transientMessage ?? this.transientMessage),
+      client: client ?? this.client,
+      lastVerification: lastVerification ?? this.lastVerification,
     );
   }
 }

@@ -66,8 +66,9 @@
     
 <section class="desc markdown">
   <p>The attestation headers to add to a request for <code>url</code>, for HTTP clients
-other than <a href="../../http_interceptors_http_client_interceptor/TrustPinHttpClient-class.html">TrustPinHttpClient</a> and <a href="../../http_interceptors_dio_interceptor/TrustPinDioInterceptor-class.html">TrustPinDioInterceptor</a>, which add
-them automatically.</p>
+other than <a href="../../http_trustpin_http_client/TrustPinHttpClient-class.html">TrustPinHttpClient</a> and <a href="../../http_trustpin_dio_adapter/TrustPinDioAdapter-class.html">TrustPinDioAdapter</a>, which add
+them automatically. TrustPin does not pin those other clients: only
+<a href="../../http_trustpin_http_client/TrustPinHttpClient-class.html">TrustPinHttpClient</a> and <a href="../../http_trustpin_dio_adapter/TrustPinDioAdapter-class.html">TrustPinDioAdapter</a> are pinned.</p>
 <p>The headers come from the app attestation provider registered on this
 instance by the <code>trustpin_attest</code> package. Without it, for a non-HTTPS
 <code>url</code>, or when no token is ready in time, the result is empty and the
@@ -130,7 +131,7 @@ bound to its value here.</p>
 <footer>
   <span class="no-break">
     trustpin_sdk
-      7.1.1
+      8.0.0
   </span>
   
 </footer>

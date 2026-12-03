@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 
@@ -25,16 +24,16 @@ class TrustPinAttestRepository implements AttestationRepository {
   );
   static const String _apiConfigAsset = 'assets/api-test.json';
 
-  /// Every request goes through TrustPinHttpClient: its host checked first
-  /// (the request itself is not pinned), and with the attestation header for
-  /// the attested hosts.
+  /// Every request goes through TrustPinHttpClient: sent by the platform's
+  /// HTTP client, pinned by TrustPin in the TLS handshake of every
+  /// connection, and with the attestation header for the attested hosts.
   final TrustPinHttpClient _client;
 
   bool _configured = false;
   String? _sessionToken;
 
   TrustPinAttestRepository({TrustPinHttpClient? client})
-    : _client = client ?? TrustPinHttpClient.create();
+    : _client = client ?? TrustPinHttpClient();
 
   @override
   bool isConfigured() => _configured;
@@ -114,9 +113,7 @@ class TrustPinAttestRepository implements AttestationRepository {
       throw AttestationError(e.code, e.message);
     } on TrustPinException catch (e) {
       throw PinningError(e.code, e.message);
-    } on SocketException catch (e) {
-      throw NetworkError(e.message);
-    } on HttpException catch (e) {
+    } on http.ClientException catch (e) {
       throw NetworkError(e.message);
     }
   }
@@ -127,12 +124,16 @@ class TrustPinAttestRepository implements AttestationRepository {
       // time.
       _sessionToken = null;
     }
+    // TrustPinHttpClient adds the header natively, so Dart sees it only when
+    // the app set it itself (the sensitive call); otherwise the API's echo
+    // of the token it verified tells.
     final sent = response.request?.headers.keys ?? const <String>[];
+    final setByApp = sent.any(
+      (name) => name.toLowerCase() == TrustPinAttest.headerName.toLowerCase(),
+    );
     return ProtectedCallOutcome(
       statusCode: response.statusCode,
-      headerAttached: sent.any(
-        (name) => name.toLowerCase() == TrustPinAttest.headerName.toLowerCase(),
-      ),
+      headerAttached: setByApp || _echoesAttestation(response.body),
       attestationSummary: _summary(response.statusCode, response.body),
       body: _prettyBody(response.body),
     );
@@ -166,6 +167,16 @@ class TrustPinAttestRepository implements AttestationRepository {
       throw const NetworkError('Sign-in answered without a token');
     }
     return token;
+  }
+
+  /// Whether the API's reply echoes the attestation token it verified.
+  static bool _echoesAttestation(String body) {
+    try {
+      final json = jsonDecode(body);
+      return json is Map<String, dynamic> && json['attestation'] is Map;
+    } on FormatException {
+      return false;
+    }
   }
 
   /// `"<platform>/<env> <result>[, bound][ [reasons]]"` from the API's echo of

@@ -49,7 +49,10 @@ class AttestationStatus {
 class ProtectedCallOutcome {
   final int statusCode;
 
-  /// Whether the request carried the `TrustPin-Attestation` header.
+  /// Whether the request is known to have carried the `TrustPin-Attestation`
+  /// header: set by the app, or added natively by `TrustPinHttpClient` and
+  /// echoed by the sample API. False means not confirmed: a header the API
+  /// rejected without echoing it is not seen from Dart.
   final bool headerAttached;
 
   /// The API's echo of the token it verified (platform, environment, result,
@@ -66,8 +69,9 @@ class ProtectedCallOutcome {
     this.body = '',
   });
 
-  /// `GET /home answered 200 (attestation header sent: true)`.
+  /// `GET /home answered 200 (attestation header sent)`, or `(attestation
+  /// header not confirmed)`.
   String get headline =>
       'GET /home answered $statusCode '
-      '(attestation header sent: $headerAttached)';
+      '(attestation header ${headerAttached ? 'sent' : 'not confirmed'})';
 }

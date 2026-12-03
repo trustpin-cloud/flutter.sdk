@@ -80,20 +80,22 @@
   Configuration for the TrustPin SDK.
 </dd>
 
-          <dt id="TrustPinDioInterceptor">
-  <span class="name "><a href="../http_interceptors_dio_interceptor/TrustPinDioInterceptor-class.html">TrustPinDioInterceptor</a></span> 
+          <dt id="TrustPinDioAdapter">
+  <span class="name "><a href="../http_trustpin_dio_adapter/TrustPinDioAdapter-class.html">TrustPinDioAdapter</a></span> 
 
 </dt>
 <dd>
-  A certificate pinning interceptor for the Dio HTTP client.
+  A Dio <a href="https://pub.dev/documentation/dio/5.11.1/dio/HttpClientAdapter-class.html">HttpClientAdapter</a> whose requests are sent by the platform's HTTP
+client, pinned by TrustPin in the TLS handshake of every connection.
 </dd>
 
           <dt id="TrustPinHttpClient">
-  <span class="name "><a href="../http_interceptors_http_client_interceptor/TrustPinHttpClient-class.html">TrustPinHttpClient</a></span> 
+  <span class="name "><a href="../http_trustpin_http_client/TrustPinHttpClient-class.html">TrustPinHttpClient</a></span> 
 
 </dt>
 <dd>
-  A certificate pinning client for the <code>http</code> package.
+  An <code>http</code> client whose requests are sent by the platform's HTTP client,
+pinned by TrustPin in the TLS handshake of every connection.
 </dd>
 
           <dt id="TrustPinLogEvent">
@@ -105,6 +107,23 @@
 <a href="../trustpin_sdk/TrustPin/logs.html">TrustPin.logs</a>.
 </dd>
 
+          <dt id="TrustPinOutcomeEvent">
+  <span class="name "><a href="../trustpin_outcome_event/TrustPinOutcomeEvent-class.html">TrustPinOutcomeEvent</a></span> 
+
+</dt>
+<dd>
+  How the native TrustPin SDK decided one verification.
+</dd>
+
+          <dt id="TrustPinStreamedResponse">
+  <span class="name "><a href="../http_trustpin_http_client/TrustPinStreamedResponse-class.html">TrustPinStreamedResponse</a></span> 
+
+</dt>
+<dd>
+  A response of <a href="../http_trustpin_http_client/TrustPinHttpClient-class.html">TrustPinHttpClient</a>: <a href="../http_trustpin_http_client/TrustPinStreamedResponse/url.html">url</a> is the final URL, after the
+redirects the native client followed.
+</dd>
+
           <dt id="TrustPinValidationEvent">
   <span class="name "><a href="../trustpin_validation_event/TrustPinValidationEvent-class.html">TrustPinValidationEvent</a></span> 
 
@@ -113,18 +132,44 @@
   A definitive pin-validation verdict reported by the native TrustPin SDK.
 </dd>
 
+          <dt id="TrustPinVerificationOutcome">
+  <span class="name "><a href="../trustpin_verification_outcome/TrustPinVerificationOutcome-class.html">TrustPinVerificationOutcome</a></span> 
+
+</dt>
+<dd>
+  How a verification was decided: whether the server was accepted, which
+kind of pin matched, and whether the domain's certificate authority policy
+would have matched.
+</dd>
+
       </dl>
     </section>
 
     <section class="summary offset-anchor" id="enums">
       <h2>Enums</h2>
       <dl>
+          <dt id="TrustPinCACoverage">
+  <span class="name "><a href="../trustpin_verification_outcome/TrustPinCACoverage.html">TrustPinCACoverage</a></span> 
+
+</dt>
+<dd>
+  Whether a domain's certificate authority policy matched a verification.
+</dd>
+
           <dt id="TrustPinLogLevel">
   <span class="name "><a href="../trustpin_log_level/TrustPinLogLevel.html">TrustPinLogLevel</a></span> 
 
 </dt>
 <dd>
   Log levels for controlling TrustPin SDK output verbosity.
+</dd>
+
+          <dt id="TrustPinMatchedPin">
+  <span class="name "><a href="../trustpin_verification_outcome/TrustPinMatchedPin.html">TrustPinMatchedPin</a></span> 
+
+</dt>
+<dd>
+  The kind of pin that accepted a server.
 </dd>
 
           <dt id="TrustPinMode">
@@ -174,18 +219,19 @@
     <h5><span class="package-name">trustpin_sdk</span> <span class="package-kind">package</span></h5>
     <ol>
       <li class="section-title">Libraries</li>
-      <li><a href="../http_interceptors_attestation_support/">http_interceptors/attestation_support</a></li>
-      <li><a href="../http_interceptors_dio_interceptor/">http_interceptors/dio_interceptor</a></li>
-      <li><a href="../http_interceptors_http_client_interceptor/">http_interceptors/http_client_interceptor</a></li>
+      <li><a href="../http_trustpin_dio_adapter/">http/trustpin_dio_adapter</a></li>
+      <li><a href="../http_trustpin_http_client/">http/trustpin_http_client</a></li>
       <li><a href="../trustpin_configuration/">trustpin_configuration</a></li>
       <li><a href="../trustpin_exception/">trustpin_exception</a></li>
       <li><a href="../trustpin_log_event/">trustpin_log_event</a></li>
       <li><a href="../trustpin_log_level/">trustpin_log_level</a></li>
       <li><a href="../trustpin_mode/">trustpin_mode</a></li>
+      <li><a href="../trustpin_outcome_event/">trustpin_outcome_event</a></li>
       <li><a href="../trustpin_sdk/">trustpin_sdk</a></li>
       <li><a href="../trustpin_sdk_method_channel/">trustpin_sdk_method_channel</a></li>
       <li><a href="../trustpin_sdk_platform_interface/">trustpin_sdk_platform_interface</a></li>
       <li><a href="../trustpin_validation_event/">trustpin_validation_event</a></li>
+      <li><a href="../trustpin_verification_outcome/">trustpin_verification_outcome</a></li>
 </ol>
 
   </div>
@@ -196,7 +242,7 @@
 <footer>
   <span class="no-break">
     trustpin_sdk
-      7.1.1
+      8.0.0
   </span>
   
 </footer>

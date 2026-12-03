@@ -38,9 +38,11 @@ import 'transport_channel.dart';
 /// - **Proxy.** The system proxy is used; pinning applies through it, so an
 ///   intercepting debugging proxy is refused.
 /// - **Not pinned:** WebSockets and other `dart:io` sockets.
-/// - **Limits** (normative 08, section 4): a connection already open to a
-///   host may carry further requests after the pinning configuration
-///   changes; a request already sent is not recalled.
+/// - **Limits.** A connection already open to a host may carry further
+///   requests to that host after the pinning configuration changes; a
+///   connection is checked when it opens, and a long-lived response on it is
+///   not ended by a configuration change; a request already sent is not
+///   recalled.
 /// - **Requests in flight.** On Android an engine carries at most 128
 ///   requests at a time: the slots are per engine, shared by all its
 ///   isolates and clients. A request whose response body is neither read to

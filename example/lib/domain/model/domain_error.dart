@@ -1,7 +1,7 @@
 /// Sealed error surface returned by use cases.
 ///
-/// The data layer maps raw exceptions (TrustPinException, SocketException,
-/// etc.) into one of these so the presentation layer can render outcomes
+/// The data layer maps raw exceptions (TrustPinException, ClientException,
+/// DioException, etc.) into one of these so the presentation layer can render outcomes
 /// without depending on SDK or transport types.
 sealed class DomainError implements Exception {
   final String message;
@@ -17,7 +17,8 @@ class ValidationError extends DomainError {
   const ValidationError(super.message);
 }
 
-/// TrustPin SDK rejected the configuration or a pin check.
+/// TrustPin SDK rejected the configuration, or refused a server (in a pinned
+/// request's handshake or in `validateConnection`).
 class PinningError extends DomainError {
   final String code;
 
