@@ -388,6 +388,12 @@ This is **not** a Flutter asset: files listed under `assets:` in
 bundle/asset loaders. Ship it per platform, exactly like `TrustPin-Info.plist`
 and `trustpin.json`.
 
+On iOS and macOS the name is looked up in the app's main bundle, so add the
+file to the **Runner** target of each platform (macOS has its own target; the
+iOS copy does not carry over). A path that leaves the bundle's resources, such
+as `../Frameworks/App.framework/Resources/flutter_assets/...` on macOS, where
+Flutter keeps its assets, is refused with `INVALID_PROJECT_CONFIG`.
+
 Then reference it by name:
 
 ```dart

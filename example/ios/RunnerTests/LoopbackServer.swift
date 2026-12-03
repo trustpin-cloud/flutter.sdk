@@ -9,7 +9,7 @@ final class LoopbackServer: @unchecked Sendable {
     private let listener: Int32
     private let lock = NSLock()
     private var accepted = 0
-    private var open: [Int32] = []
+    private var open: [LoopbackConnection] = []
     private var stopped = false
 
     /// Number of connections accepted so far.
@@ -59,31 +59,38 @@ final class LoopbackServer: @unchecked Sendable {
             lock.lock()
             if stopped { lock.unlock(); close(client); return }
             accepted += 1
-            open.append(client)
-            lock.unlock()
             let connection = LoopbackConnection(fd: client)
+            open.append(connection)
+            lock.unlock()
             Thread { script(connection); connection.close() }.start()
         }
     }
 
+    /// Idempotent: tests call it and `deinit` calls it again. A second
+    /// close of the listener, or a shutdown of a connection its thread had
+    /// already closed, would hit whatever socket reused that descriptor
+    /// number since (another test's server: connection refused).
     func stop() {
         lock.lock()
+        if stopped { lock.unlock(); return }
         stopped = true
-        let fds = open
+        let connections = open
         open = []
         lock.unlock()
         shutdown(listener, SHUT_RDWR)
         close(listener)
-        for fd in fds { shutdown(fd, SHUT_RDWR) }
+        for connection in connections { connection.shutdownIfOpen() }
     }
 
     deinit { stop() }
 }
 
-/// One accepted connection, used from its script thread only.
+/// One accepted connection, used from its script thread only (and
+/// `shutdownIfOpen` from the server's `stop`).
 final class LoopbackConnection: @unchecked Sendable {
     private let fd: Int32
     private var buffer = Data()
+    private let closeLock = NSLock()
     private var closed = false
 
     init(fd: Int32) { self.fd = fd }
@@ -180,8 +187,15 @@ final class LoopbackConnection: @unchecked Sendable {
     }
 
     func close() {
+        closeLock.lock(); defer { closeLock.unlock() }
         if closed { return }
         closed = true
         Darwin.close(fd)
+    }
+
+    /// Unblocks the script (server stop) unless the descriptor is closed.
+    func shutdownIfOpen() {
+        closeLock.lock(); defer { closeLock.unlock() }
+        if !closed { shutdown(fd, SHUT_RDWR) }
     }
 }

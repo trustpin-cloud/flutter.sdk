@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 // One request of the native HTTP transport (plan 1.2 and 1.3, AM-229).
 
@@ -36,10 +37,15 @@ enum TransportLimits {
     static let readMax = 64 * 1024
     /// Buffer of the bound stream pair carrying a streamed request body.
     static let streamBuffer = 256 * 1024
-    /// The response buffer suspends the task above this many bytes…
-    static let suspendAbove = 1024 * 1024
-    /// …and resumes it below this many.
+    /// The response buffer: the most a request holds that Dart has not read.
+    /// Full, the request stops taking bytes from URLSession, which then
+    /// stops reading from the network (a power of two)…
+    static let receiveWindow = 1024 * 1024
+    /// …until Dart's reads bring it below this many.
     static let resumeBelow = 256 * 1024
+    /// The longest a received response byte waits before reads can take it
+    /// (fewer than `readMax` bytes arrived and the body goes on).
+    static let publishDelay: DispatchTimeInterval = .milliseconds(2)
     /// Native timeouts are unbounded in practice: Dart enforces its own.
     static let nativeTimeout: TimeInterval = 7 * 24 * 60 * 60
 }
@@ -62,6 +68,13 @@ struct TransportStartParams: Sendable {
 /// One request: its task, its response head, its response buffer and, for a
 /// streamed body, its request body stream.
 ///
+/// The response body is pulled from `URLSession.AsyncBytes` into a ring of
+/// `TransportLimits.receiveWindow` bytes, and only while the ring has room:
+/// URLSession's own flow control then holds the rest in the network. A data
+/// task's delegate cannot do this: `suspend()` does not stop the bytes
+/// URLSession has already read, and on a fast link it reads the whole body
+/// ahead of its delegate (about 150 MiB of a 200 MB body was measured).
+///
 /// Fails closed: once `failure` is set, no head or data is delivered, and
 /// every waiting or later call gets the failure.
 ///
@@ -79,15 +92,28 @@ final class TransportRequest: @unchecked Sendable {
     private let maxRedirects: Int
     let streamed: Bool
 
-    private let lock = NSLock()
+    private let lock = UnfairLock()
     private var _task: URLSessionTask?
+    private var pump: Task<Void, Never>?
     private var failure: TransportError?
+    /// `failure != nil`.
+    private var failed = false
     private var head: TransportValue?
     private var headWaiter: TransportReply?
-    private var chunks: [Data] = []
+    /// The response buffer: `buffered` readable bytes from `ringStart`,
+    /// then `pending` bytes not yet readable, wrapping.
+    private let ring = UnsafeMutablePointer<UInt8>.allocate(capacity: TransportLimits.receiveWindow)
+    private var ringStart = 0
     private var buffered = 0
+    private var pending = 0
+    /// A `flush` is scheduled for the unpublished bytes of `flushGeneration`.
+    private var flushArmed = false
+    private var flushGeneration = 0
+    private var peakBuffered = 0
     private var complete = false
     private var readWaiter: (max: Int, reply: TransportReply)?
+    /// The pump waits for room in the ring.
+    private var spaceWaiter: CheckedContinuation<Bool, Never>?
     private var suspended = false
     private var resumes = 0
     private var finished = false
@@ -143,10 +169,16 @@ final class TransportRequest: @unchecked Sendable {
         }
     }
 
+    deinit {
+        ring.deallocate()
+    }
+
     // MARK: Test probes
 
     var task: URLSessionTask? { lock.lock(); defer { lock.unlock() }; return _task }
     var bufferedBytes: Int { lock.lock(); defer { lock.unlock() }; return buffered }
+    /// The most the response buffer ever held.
+    var peakBufferedBytes: Int { lock.lock(); defer { lock.unlock() }; return peakBuffered }
     var isSuspended: Bool { lock.lock(); defer { lock.unlock() }; return suspended }
     var resumeCount: Int { lock.lock(); defer { lock.unlock() }; return resumes }
 
@@ -164,8 +196,9 @@ final class TransportRequest: @unchecked Sendable {
 
     // MARK: Lifecycle
 
-    /// Binds the created task. Returns false when the request was cancelled
-    /// or failed meanwhile: the caller must not resume the task.
+    /// Binds the task (when URLSession created it, and again with the
+    /// response). Returns false, and cancels it, when the request was
+    /// cancelled or failed meanwhile.
     func bind(_ task: URLSessionTask) -> Bool {
         lock.lock()
         guard failure == nil else {
@@ -178,6 +211,154 @@ final class TransportRequest: @unchecked Sendable {
         return true
     }
 
+    /// Sends `request` and pulls its response. Returns false when the request
+    /// was cancelled or failed before.
+    func run(session: URLSession, request: URLRequest, delegate: TransportTaskDelegateBox) -> Bool {
+        lock.lock()
+        guard failure == nil else {
+            lock.unlock()
+            return false
+        }
+        pump = Task { [self] in
+            await pull(session: session, request: request, delegate: delegate)
+        }
+        lock.unlock()
+        return true
+    }
+
+    private func pull(session: URLSession, request: URLRequest, delegate: TransportTaskDelegateBox) async {
+        let bytes: URLSession.AsyncBytes
+        let response: URLResponse
+        do {
+            (bytes, response) = try await session.bytes(for: request, delegate: delegate.delegate)
+        } catch {
+            failFromURLSession(error)
+            return
+        }
+        guard bind(bytes.task), receive(response: response) else {
+            bytes.task.cancel()
+            return
+        }
+        var iterator = bytes.makeAsyncIterator()
+        do {
+            while let byte = try await iterator.next() {
+                switch append(byte) {
+                case .stored:
+                    continue
+                case .failed:
+                    return
+                case .full:
+                    guard await waitForSpace(), append(byte) == .stored else { return }
+                }
+            }
+        } catch {
+            failFromURLSession(error)
+            return
+        }
+        completeBody()
+    }
+
+    private enum Appended { case stored, full, failed }
+
+    /// Puts one response byte in the ring, after the readable bytes and not
+    /// yet readable itself. The unpublished bytes become readable when they
+    /// reach `readMax`, when the ring is full, at the end of the body, or
+    /// `publishDelay` after the first of them arrived (`flush`), whichever
+    /// comes first: no byte waits for the network to send more. `.full`:
+    /// nothing stored, the ring has no room (what it held is published);
+    /// `.failed`: the request failed.
+    ///
+    /// One lock per byte: `flush` runs on another thread while the pump may
+    /// be waiting for the network, so the count of unpublished bytes is
+    /// shared. Public API only: how many bytes the iterator holds is not.
+    private func append(_ byte: UInt8) -> Appended {
+        lock.lock()
+        if failed {
+            lock.unlock()
+            return .failed
+        }
+        let window = TransportLimits.receiveWindow
+        let held = buffered + pending
+        if held == window {
+            let served = publishLocked()
+            lock.unlock()
+            served()
+            return .full
+        }
+        ring[(ringStart + held) & (window - 1)] = byte
+        pending += 1
+        if pending >= TransportLimits.readMax {
+            let served = publishLocked()
+            lock.unlock()
+            served()
+            return .stored
+        }
+        guard !flushArmed else {
+            lock.unlock()
+            return .stored
+        }
+        flushArmed = true
+        flushGeneration &+= 1
+        let generation = flushGeneration
+        lock.unlock()
+        DispatchQueue.global().asyncAfter(deadline: .now() + TransportLimits.publishDelay) { [weak self] in
+            self?.flush(generation)
+        }
+        return .stored
+    }
+
+    /// The publish deadline of the unpublished bytes of `generation` passed.
+    private func flush(_ generation: Int) {
+        lock.lock()
+        guard !failed, flushArmed, flushGeneration == generation else {
+            lock.unlock()
+            return
+        }
+        let served = publishLocked()
+        lock.unlock()
+        served()
+    }
+
+    /// Makes the unpublished bytes readable; returns the read to answer
+    /// outside the lock.
+    private func publishLocked() -> () -> Void {
+        flushArmed = false
+        guard pending > 0 else { return {} }
+        buffered += pending
+        pending = 0
+        if buffered > peakBuffered { peakBuffered = buffered }
+        return serveReadLocked()
+    }
+
+    /// Waits until reads made room in the ring (true) or the request failed
+    /// (false).
+    private func waitForSpace() async -> Bool {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            lock.lock()
+            if failed {
+                lock.unlock()
+                continuation.resume(returning: false)
+                return
+            }
+            if buffered + pending < TransportLimits.receiveWindow {
+                lock.unlock()
+                continuation.resume(returning: true)
+                return
+            }
+            suspended = true
+            spaceWaiter = continuation
+            lock.unlock()
+        }
+    }
+
+    private func failFromURLSession(_ error: Error) {
+        lock.lock()
+        let host = _task?.currentRequest?.url?.host ?? lastURL.host
+        lock.unlock()
+        fail(TransportErrors.classify(error, verdicts: verdicts, instanceId: instanceId,
+                                      host: host, taskStart: startedAt))
+    }
+
     /// Dart's cancel, an engine detach or a hot restart.
     func cancel() {
         fail(.cancelled)
@@ -188,15 +369,23 @@ final class TransportRequest: @unchecked Sendable {
     func fail(_ error: TransportError) {
         lock.lock()
         if failure == nil { failure = error }
+        failed = true
         let delivered = failure!
         let waiters = takeWaitersLocked()
-        chunks = []
+        ringStart = 0
         buffered = 0
+        pending = 0
+        flushArmed = false
         let task = _task
+        let pump = self.pump
+        let space = spaceWaiter
+        spaceWaiter = nil
         let terminal = waiters.terminal || delivered == .cancelled
         lock.unlock()
 
         task?.cancel()
+        pump?.cancel()
+        space?.resume(returning: false)
         writerQueue.async { [self] in
             closeOutput()
             if let pending = pendingWrite {
@@ -279,26 +468,22 @@ final class TransportRequest: @unchecked Sendable {
         guard let waiter = readWaiter, head != nil else { return {} }
         if buffered > 0 {
             readWaiter = nil
-            var out = Data()
-            while out.count < waiter.max, !chunks.isEmpty {
-                let first = chunks[0]
-                let take = Swift.min(first.count, waiter.max - out.count)
-                out.append(first.prefix(take))
-                if take == first.count {
-                    chunks.removeFirst()
-                } else {
-                    chunks[0] = Data(first.dropFirst(take))
-                }
-            }
-            buffered -= out.count
-            var resume: URLSessionTask?
+            let take = Swift.min(buffered, waiter.max)
+            let first = Swift.min(take, TransportLimits.receiveWindow - ringStart)
+            var out = Data(bytes: ring + ringStart, count: first)
+            if take > first { out.append(ring, count: take - first) }
+            ringStart = (ringStart + take) & (TransportLimits.receiveWindow - 1)
+            buffered -= take
+            if buffered == 0 && pending == 0 { ringStart = 0 }
+            var resume: CheckedContinuation<Bool, Never>?
             if suspended && buffered < TransportLimits.resumeBelow {
                 suspended = false
                 resumes += 1
-                resume = _task
+                resume = spaceWaiter
+                spaceWaiter = nil
             }
             return {
-                resume?.resume()
+                resume?.resume(returning: true)
                 waiter.reply(.success(TransportValue(value: out)))
             }
         }
@@ -569,40 +754,17 @@ final class TransportRequest: @unchecked Sendable {
         return true
     }
 
-    func receive(data: Data, task: URLSessionTask) {
+    /// The whole body is in the ring (internal for tests).
+    func completeBody() {
         lock.lock()
         guard failure == nil else {
             lock.unlock()
             return
         }
-        chunks.append(data)
-        buffered += data.count
-        if buffered > TransportLimits.suspendAbove && !suspended {
-            suspended = true
-            task.suspend()
-        }
-        let served = serveReadLocked()
-        lock.unlock()
-        served()
-    }
-
-    func complete(error: Error?, task: URLSessionTask) {
-        if let error {
-            let host = task.currentRequest?.url?.host ?? lastURL.host
-            fail(TransportErrors.classify(error, verdicts: verdicts, instanceId: instanceId,
-                                          host: host, taskStart: startedAt))
-            return
-        }
-        lock.lock()
-        guard failure == nil else {
-            lock.unlock()
-            return
-        }
-        guard head != nil else {
-            lock.unlock()
-            fail(TransportError(code: ErrorCode.connectionFailed, message: "No response"))
-            return
-        }
+        flushArmed = false
+        buffered += pending
+        pending = 0
+        if buffered > peakBuffered { peakBuffered = buffered }
         complete = true
         let served = serveReadLocked()
         lock.unlock()
@@ -617,6 +779,25 @@ final class TransportRequest: @unchecked Sendable {
         }
         served()
     }
+}
+
+/// `os_unfair_lock`: the response path takes it once per published batch.
+/// `@unchecked Sendable`: the lock is the synchronisation.
+final class UnfairLock: @unchecked Sendable {
+    private let raw: os_unfair_lock_t
+
+    init() {
+        raw = os_unfair_lock_t.allocate(capacity: 1)
+        raw.initialize(to: os_unfair_lock())
+    }
+
+    deinit {
+        raw.deinitialize(count: 1)
+        raw.deallocate()
+    }
+
+    @inline(__always) func lock() { os_unfair_lock_lock(raw) }
+    @inline(__always) func unlock() { os_unfair_lock_unlock(raw) }
 }
 
 /// The reason phrase reported on Apple platforms (AM-243). URLSession does

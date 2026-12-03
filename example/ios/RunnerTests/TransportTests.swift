@@ -44,8 +44,8 @@ extension TransportResult {
     }
 }
 
-/// Routes every request to one plain URLSession whose delegate is the
-/// transport's own delegate: no TrustPin, as the plan's unit tests require.
+/// Routes every request to one plain URLSession whose tasks have the
+/// transport's own task delegate: no TrustPin, as the plan's unit tests require.
 final class PlainProvider: TransportSessionProvider, @unchecked Sendable {
     let delegate = TransportSessionDelegate()
     let session: URLSession
@@ -58,7 +58,7 @@ final class PlainProvider: TransportSessionProvider, @unchecked Sendable {
     }
 
     func route(instanceId: String?) throws -> TransportRoute {
-        TransportRoute(session: session, delegate: delegate, verdictInstanceId: "default",
+        TransportRoute(session: session, taskDelegate: { $0 }, verdictInstanceId: "default",
                        attestation: { _ in [:] })
     }
 }
@@ -227,6 +227,98 @@ final class TransportTests: XCTestCase {
         XCTAssertNil(engine.request(token: "test", id), "removed at end of body")
     }
 
+    /// A 200 MB body read slowly. The native buffer must stay bounded
+    /// however fast the server sends and however late Dart reads.
+    func testLargeBodySlowReaderKeepsTheBufferBounded() throws {
+        let size = 200 * 1024 * 1024
+        let bound = 4 * 1024 * 1024
+        server = try LoopbackServer { conn in
+            guard conn.readHead() != nil else { return }
+            conn.write("HTTP/1.1 200 OK\r\nContent-Length: \(size)\r\nConnection: close\r\n\r\n")
+            let block = Data(repeating: 0x62, count: 256 * 1024)
+            for _ in 0..<(size / block.count) {
+                if !conn.write(block) { return }
+            }
+        }
+        let id = start("http://127.0.0.1:\(server!.port)/big")
+        XCTAssertEqual((head(id)?.value as? [String: Any])?["contentLength"] as? Int, size)
+        let request = try XCTUnwrap(engine.request(token: "test", id))
+
+        // Dart is late, then slow: a pause, then a short pause every 16 reads.
+        Thread.sleep(forTimeInterval: 2)
+        var total = 0
+        var reads = 0
+        while true {
+            guard let chunk = read(id, timeout: 30) else { return XCTFail("read timed out") }
+            if case .failure(let error) = chunk { return XCTFail("read failed: \(error.code)") }
+            guard let data = chunk.value as? Data else { break }
+            total += data.count
+            reads += 1
+            if reads % 16 == 0 { Thread.sleep(forTimeInterval: 0.002) }
+        }
+        XCTAssertEqual(total, size)
+        XCTAssertLessThanOrEqual(request.peakBufferedBytes, bound,
+                                 "native buffer peaked at \(request.peakBufferedBytes) bytes")
+    }
+
+    /// A body far smaller than a read batch reaches Dart at once.
+    func testSmallBodyIsDeliveredPromptly() throws {
+        server = try LoopbackServer { conn in
+            guard conn.readHead() != nil else { return }
+            conn.write("HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\n0123456789")
+        }
+        let id = start("http://127.0.0.1:\(server!.port)/small")
+        XCTAssertNotNil(head(id))
+        let begin = Date()
+        let chunk = read(id, timeout: 3)
+        let elapsed = Date().timeIntervalSince(begin)
+        XCTAssertEqual(chunk?.value as? Data, Data("0123456789".utf8))
+        XCTAssertLessThan(elapsed, 0.5, "10 bytes took \(elapsed) s")
+        let end = read(id, timeout: 3)
+        XCTAssertEqual(end?.isSuccess, true)
+        XCTAssertNil(end?.value, "end of body")
+    }
+
+    /// A body that trickles in: each piece reaches Dart while the body is
+    /// incomplete. The server sends the next piece only once the test has
+    /// read the previous one, so a piece held back for a fuller batch is
+    /// never delivered (the read times out). The body has a content type
+    /// URLSession does not sniff: without one (or with `text/plain`) it holds
+    /// the response head until it has 512 bytes or the end of the body.
+    func testSlowTrickleIsDeliveredPromptly() throws {
+        let pieces = 5
+        let next = DispatchSemaphore(value: 0)
+        server = try LoopbackServer { conn in
+            guard conn.readHead() != nil else { return }
+            conn.write("HTTP/1.1 200 OK\r\nContent-Length: \(pieces * 10)\r\n"
+                       + "Content-Type: application/json\r\nConnection: close\r\n\r\n")
+            for piece in 0..<pieces {
+                conn.write(String(repeating: "\(piece)", count: 10))
+                if next.wait(timeout: .now() + 5) == .timedOut { return }
+            }
+        }
+        let id = start("http://127.0.0.1:\(server!.port)/trickle")
+        XCTAssertNotNil(head(id))
+        var worst = 0.0
+        for piece in 0..<pieces {
+            let begin = Date()
+            var got = Data()
+            while got.count < 10 {
+                guard let chunk = read(id, timeout: 3), let data = chunk.value as? Data else {
+                    return XCTFail("piece \(piece) not delivered")
+                }
+                got.append(data)
+            }
+            worst = max(worst, Date().timeIntervalSince(begin))
+            XCTAssertEqual(got, Data(String(repeating: "\(piece)", count: 10).utf8))
+            next.signal()
+        }
+        XCTAssertLessThan(worst, 0.5, "slowest piece took \(worst) s")
+        let end = read(id, timeout: 3)
+        XCTAssertEqual(end?.isSuccess, true)
+        XCTAssertNil(end?.value, "end of body")
+    }
+
     // MARK: - Redirect policy
 
     func testHttpsToHttpRefused() throws {
@@ -243,13 +335,15 @@ final class TransportTests: XCTestCase {
         let httpsURL = "https://127.0.0.1:\(hang.port)/before"
         let id = start(httpsURL)
         let request = try XCTUnwrap(engine.request(token: "test", id))
+        let bound = Date().addingTimeInterval(5)
+        while request.task == nil && Date() < bound { Thread.sleep(forTimeInterval: 0.02) }
         let task = try XCTUnwrap(request.task)
         let response = HTTPURLResponse(url: URL(string: httpsURL)!, statusCode: 302,
                                        httpVersion: "HTTP/1.1", headerFields: ["Location": plainURL.absoluteString])!
         let decided = PendingReply()
         let followed = LockedBox<URLRequest?>(nil)
-        provider.delegate.urlSession(provider.session, task: task, willPerformHTTPRedirection: response,
-                                     newRequest: URLRequest(url: plainURL)) { next in
+        TransportTaskDelegate(request).urlSession(provider.session, task: task, willPerformHTTPRedirection: response,
+                                                  newRequest: URLRequest(url: plainURL)) { next in
             followed.set(next)
             decided.reply(.success(TransportValue(value: nil)))
         }
@@ -539,15 +633,13 @@ final class TransportTests: XCTestCase {
         XCTAssertFalse(request.bodyStreamOpened, "a closed body stream is never opened or scheduled")
     }
 
-    /// Delivers a head and a normal completion, as the session delegate does.
+    /// Delivers a head and the end of the body, as the response pump does.
     private func complete(_ request: TransportRequest) {
         let url = URL(string: "http://127.0.0.1:9/never")!
-        let task = URLSession.shared.dataTask(with: url)
         let response = HTTPURLResponse(url: url, statusCode: 413, httpVersion: "HTTP/1.1",
                                        headerFields: ["Content-Length": "0"])!
         XCTAssertTrue(request.receive(response: response))
-        request.complete(error: nil, task: task)
-        task.cancel()
+        request.completeBody()
     }
 
     // MARK: - Session table: idle background sessions leave it

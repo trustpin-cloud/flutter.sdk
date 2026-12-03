@@ -1,12 +1,15 @@
 import Foundation
 import TrustPinKit
 
-/// Where a transport request goes: the session, its transport delegate, the
-/// instance id the SDK reports in validation events, and the instance's
-/// attestation headers.
+/// Where a transport request goes: the session, the task delegate of a
+/// request (the transport's own, behind the instance's pinning), the instance
+/// id the SDK reports in validation events, and the instance's attestation
+/// headers.
 struct TransportRoute: Sendable {
     let session: URLSession
-    let delegate: TransportSessionDelegate
+    /// Nil only when the pinning delegate could not be made: the request
+    /// fails, it never runs without it.
+    let taskDelegate: @Sendable (TransportTaskDelegate) -> (any URLSessionTaskDelegate)?
     let verdictInstanceId: String
     let attestation: @Sendable (URLRequest) async -> [String: String]
 }
@@ -84,7 +87,11 @@ final class PinnedSessions: TransportSessionProvider, @unchecked Sendable {
         HandshakeVerdicts.shared.watchConfigurationChanges(of: trustPin, instanceId: verdictInstanceId)
         let route = TransportRoute(
             session: session,
-            delegate: delegate,
+            // Every task has its own delegate, wrapped like the session's:
+            // URLSession asks a task's delegate first, so its server-trust
+            // challenges and redirects go through the instance's pinning
+            // and attestation as the session's would.
+            taskDelegate: { trustPin.makeURLSessionDelegate(forwardingTo: $0) as? URLSessionTaskDelegate },
             verdictInstanceId: verdictInstanceId,
             attestation: { request in await trustPin.attestationHeaders(for: request) }
         )

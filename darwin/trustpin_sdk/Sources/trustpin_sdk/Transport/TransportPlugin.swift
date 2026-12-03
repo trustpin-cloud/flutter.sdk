@@ -213,6 +213,11 @@ final class TransportEngine: @unchecked Sendable {
             guard let self, let request else { return }
             self.remove(request)
         }
+        guard let made = route.taskDelegate(TransportTaskDelegate(request)) else {
+            reply(.failure(TransportError(code: ErrorCode.connectionFailed, message: "TrustPin delegate unavailable")))
+            return
+        }
+        let taskDelegate = TransportTaskDelegateBox(made)
         lock.lock()
         if let refusal = admissionLocked(key) {
             lock.unlock()
@@ -229,10 +234,15 @@ final class TransportEngine: @unchecked Sendable {
         for index in stride(from: 0, to: params.headers.count, by: 2) {
             urlRequest.addValue(params.headers[index + 1], forHTTPHeaderField: params.headers[index])
         }
-        if !params.streamedBody, let body = params.body, !body.isEmpty {
+        if params.streamedBody {
+            // Handed out once, with the request: a second body is never
+            // available (see `TransportTaskDelegate`).
+            urlRequest.httpBodyStream = request.bodyStream()
+        } else if let body = params.body, !body.isEmpty {
             urlRequest.httpBody = body
         }
         let prepared = urlRequest
+        let session = route.session
         Task {
             // Attestation (plan 1.2): the provider's headers for this URL, only
             // those the request lacks; the forwarding delegate redoes this per
@@ -242,16 +252,10 @@ final class TransportEngine: @unchecked Sendable {
             for (name, value) in attestation where outgoing.value(forHTTPHeaderField: name) == nil {
                 outgoing.setValue(value, forHTTPHeaderField: name)
             }
-            let task: URLSessionTask = params.streamedBody
-                ? route.session.uploadTask(withStreamedRequest: outgoing)
-                : route.session.dataTask(with: outgoing)
-            route.delegate.register(request, for: task)
-            guard request.bind(task) else {
-                route.delegate.unregister(task)
+            guard request.run(session: session, request: outgoing, delegate: taskDelegate) else {
                 reply(.failure(.cancelled))
                 return
             }
-            task.resume()
             reply(.null)
         }
     }

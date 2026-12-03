@@ -53,3 +53,5 @@ release.sh
 /scripts/
 /tool/
 CONTRIBUTING.md
+# Internal development notes and test evidence.
+/dev-docs/

@@ -1,72 +1,40 @@
 import Foundation
 
-/// The transport's session delegate, behind the SDK's forwarding delegate
+/// The session-level delegate behind the SDK's forwarding delegate
 /// (`TrustPin.makeURLSessionDelegate(forwardingTo:)`), which answers every
-/// server-trust challenge itself and forwards the rest here. It routes each
-/// callback to its `TransportRequest` by task, and applies the redirect
-/// policy. No metrics, no challenge handling, no caching.
+/// server-trust challenge itself. Every transport task has its own task
+/// delegate (`TransportTaskDelegate`), so nothing reaches this one: it exists
+/// because the forwarding delegate needs a delegate to forward to.
+final class TransportSessionDelegate: NSObject, URLSessionDelegate, @unchecked Sendable {}
+
+/// One request's task delegate, passed to `URLSession.bytes(for:delegate:)`
+/// behind the SDK's forwarding delegate, which answers the task's
+/// server-trust challenges and adds the attestation headers per redirect hop
+/// before forwarding the redirect here. It applies the redirect policy and
+/// hands out the streamed request body. No metrics, no challenge handling, no
+/// caching.
 ///
-/// The forwarding delegate calls the redirect method from a `Task`, after
-/// applying `redirectedRequest(_:)`, so callbacks arrive on the session's
-/// delegate queue and elsewhere: the table is guarded by `lock`.
-final class TransportSessionDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+/// The forwarding delegate calls the redirect method from a `Task`, so
+/// callbacks arrive on the session's delegate queue and elsewhere; the
+/// request guards its own state.
+final class TransportTaskDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
 
-    private let lock = NSLock()
-    private var requests: [Int: TransportRequest] = [:]
+    private let request: TransportRequest
 
-    /// Routes `task`'s callbacks to `request`. Call before resuming the task.
-    func register(_ request: TransportRequest, for task: URLSessionTask) {
-        lock.lock()
-        requests[task.taskIdentifier] = request
-        lock.unlock()
+    init(_ request: TransportRequest) {
+        self.request = request
     }
 
-    func unregister(_ task: URLSessionTask) {
-        lock.lock()
-        requests[task.taskIdentifier] = nil
-        lock.unlock()
-    }
-
-    private func request(for task: URLSessionTask) -> TransportRequest? {
-        lock.lock()
-        defer { lock.unlock() }
-        return requests[task.taskIdentifier]
-    }
-
-    // MARK: URLSessionDataDelegate
-
-    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask,
-                    didReceive response: URLResponse,
-                    completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void) {
-        guard let request = request(for: dataTask) else {
-            // Not ours: never deliver anything for it.
-            completionHandler(.cancel)
-            return
-        }
-        completionHandler(request.receive(response: response) ? .allow : .cancel)
-    }
-
-    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-        request(for: dataTask)?.receive(data: data, task: dataTask)
-    }
-
-    // MARK: URLSessionTaskDelegate
-
-    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        guard let request = request(for: task) else { return }
-        unregister(task)
-        request.complete(error: error, task: task)
+    /// The task exists (iOS 16, macOS 13 and later): bound at once, so a
+    /// cancel reaches it before the response head.
+    func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
+        if !request.bind(task) { task.cancel() }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest: URLRequest,
                     completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
-        guard let request = request(for: task) else {
-            task.cancel()
-            completionHandler(nil)
-            return
-        }
         let decision = request.redirect(response: response, proposed: newRequest)
         if decision.failed {
             // The request already failed and the task is cancelled: the
@@ -77,15 +45,24 @@ final class TransportSessionDelegate: NSObject, URLSessionDataDelegate, @uncheck
         completionHandler(decision.next)
     }
 
+    /// A second body is asked for only to send the request again (a 307 or
+    /// 308 redirect, a retry): the streamed body was handed out with the
+    /// request, so this fails the request with `BODY_NOT_REPLAYABLE`.
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     needNewBodyStream completionHandler: @escaping @Sendable (InputStream?) -> Void) {
-        guard let request = request(for: task) else {
-            task.cancel()
-            completionHandler(nil)
-            return
-        }
         let stream = request.bodyStream()
         if stream == nil { task.cancel() }
         completionHandler(stream)
+    }
+}
+
+/// A request's task delegate on its way into the `Task` that starts it.
+/// `@unchecked Sendable`: URLSession takes it once and calls it from its
+/// own queues; it is never touched here after that.
+struct TransportTaskDelegateBox: @unchecked Sendable {
+    let delegate: any URLSessionTaskDelegate
+
+    init(_ delegate: any URLSessionTaskDelegate) {
+        self.delegate = delegate
     }
 }

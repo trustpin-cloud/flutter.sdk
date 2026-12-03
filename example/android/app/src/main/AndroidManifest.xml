@@ -1,4 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- The sample makes HTTPS requests; release builds get only this manifest
+         (src/debug and src/profile add INTERNET for the Flutter tool). -->
+    <uses-permission android:name="android.permission.INTERNET"/>
     <application
         android:label="trustpin_sample_app"
         android:name="${applicationName}"
