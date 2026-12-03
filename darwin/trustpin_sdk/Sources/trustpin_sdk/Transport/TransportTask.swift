@@ -66,8 +66,8 @@ struct TransportStartParams: Sendable {
 /// every waiting or later call gets the failure.
 ///
 /// `@unchecked Sendable`: mutable state is guarded by `lock`; the body
-/// stream state (`pendingWrite`, `outputOpen`) is touched only on
-/// `writerQueue`.
+/// stream state (`pendingWrite`, `outputOpen`, `outputClosed`) is touched
+/// only on `writerQueue`.
 final class TransportRequest: @unchecked Sendable {
 
     let requestId: Int
@@ -107,12 +107,16 @@ final class TransportRequest: @unchecked Sendable {
     private let outputStream: OutputStream?
     private var bodyStreamGiven = false
     private var outputOpen = false
+    /// The body stream was closed (failure, cancel, completed response): it
+    /// is never opened or scheduled again.
+    private var outputClosed = false
     private var pendingWrite: (data: Data, offset: Int, reply: TransportReply)?
     private var streamEvents: BodyStreamEvents?
     private let writerQueue = DispatchQueue(label: "cloud.trustpin.flutter.transport.body")
 
-    /// Called once, when the request has delivered its end (end of body or an
-    /// error through `head` or `read`) or was cancelled: the engine drops it.
+    /// Called once, just before the request delivers its end (end of body or
+    /// an error through `head` or `read`), or when it was cancelled: the
+    /// engine drops it, so Dart never hears of an end still in the table.
     var onTerminal: (@Sendable () -> Void)?
 
     init(params: TransportStartParams, instanceId: String, verdicts: HandshakeVerdicts) {
@@ -145,6 +149,11 @@ final class TransportRequest: @unchecked Sendable {
     var bufferedBytes: Int { lock.lock(); defer { lock.unlock() }; return buffered }
     var isSuspended: Bool { lock.lock(); defer { lock.unlock() }; return suspended }
     var resumeCount: Int { lock.lock(); defer { lock.unlock() }; return resumes }
+
+    /// Whether the streamed body's output stream was ever opened (tests).
+    var bodyStreamOpened: Bool { writerQueue.sync { outputOpen } }
+    /// The streamed body's output stream status (tests).
+    var bodyStreamStatus: Stream.Status { writerQueue.sync { outputStream?.streamStatus ?? .notOpen } }
 
     /// Whether the body writer runs new work within `timeout` (tests).
     func writerResponds(within timeout: TimeInterval) -> Bool {
@@ -195,8 +204,10 @@ final class TransportRequest: @unchecked Sendable {
                 pending.reply(.failure(delivered))
             }
         }
-        for waiter in waiters.replies { waiter(.failure(delivered)) }
+        // Out of the table before Dart hears of the end (its next call may
+        // be a session detach).
         if terminal { finish() }
+        for waiter in waiters.replies { waiter(.failure(delivered)) }
     }
 
     private func takeWaitersLocked() -> (replies: [TransportReply], terminal: Bool) {
@@ -224,8 +235,8 @@ final class TransportRequest: @unchecked Sendable {
         lock.lock()
         if let failure {
             lock.unlock()
-            reply(.failure(failure))
             finish()
+            reply(.failure(failure))
             return
         }
         if let head {
@@ -247,8 +258,8 @@ final class TransportRequest: @unchecked Sendable {
         lock.lock()
         if let failure {
             lock.unlock()
-            reply(.failure(failure))
             finish()
+            reply(.failure(failure))
             return
         }
         if readWaiter != nil {
@@ -294,8 +305,8 @@ final class TransportRequest: @unchecked Sendable {
         if complete {
             readWaiter = nil
             return { [self] in
-                waiter.reply(.null)
                 finish()
+                waiter.reply(.null)
             }
         }
         return {}
@@ -315,6 +326,11 @@ final class TransportRequest: @unchecked Sendable {
             return
         }
         writerQueue.async { [self] in
+            // A failure or the response's end may have closed the body since.
+            if outputClosed || currentFailure != nil {
+                reply(.failure(currentFailure ?? Self.bodyNotAccepted))
+                return
+            }
             guard pendingWrite == nil else {
                 reply(.failure(TransportError(code: ErrorCode.invalidArguments, message: "write already pending")))
                 return
@@ -336,6 +352,11 @@ final class TransportRequest: @unchecked Sendable {
                 reply(.failure(failure))
                 return
             }
+            if outputClosed {
+                // The response is complete: nothing more to send.
+                reply(.null)
+                return
+            }
             guard pendingWrite == nil else {
                 reply(.failure(TransportError(code: ErrorCode.invalidArguments, message: "write still pending")))
                 return
@@ -350,7 +371,7 @@ final class TransportRequest: @unchecked Sendable {
 
     /// Opens the output stream with its events delivered on `writerQueue`.
     private func openOutputIfNeeded() {
-        guard !outputOpen, let outputStream else { return }
+        guard !outputOpen, !outputClosed, let outputStream else { return }
         outputOpen = true
         let events = BodyStreamEvents { [weak self] event in self?.handle(event) }
         streamEvents = events
@@ -360,7 +381,8 @@ final class TransportRequest: @unchecked Sendable {
     }
 
     private func closeOutput() {
-        guard let outputStream else { return }
+        guard let outputStream, !outputClosed else { return }
+        outputClosed = true
         if outputOpen {
             outputStream.delegate = nil
             CFWriteStreamSetDispatchQueue(outputStream as CFWriteStream, nil)
@@ -411,6 +433,9 @@ final class TransportRequest: @unchecked Sendable {
             pendingWrite = (data, offset, pending.reply)
         }
     }
+
+    static let bodyNotAccepted = TransportError(code: ErrorCode.connectionFailed,
+                                                message: "The request body was not accepted")
 
     private func failPendingWrite(message: String) {
         guard let pending = pendingWrite else { return }
@@ -581,23 +606,38 @@ final class TransportRequest: @unchecked Sendable {
         complete = true
         let served = serveReadLocked()
         lock.unlock()
+        if streamed {
+            // The response is complete: the rest of the body is not wanted.
+            // Close the stream and answer a waiting write, as Android's pipe
+            // cancel does.
+            writerQueue.async { [self] in
+                closeOutput()
+                failPendingWrite(message: Self.bodyNotAccepted.message)
+            }
+        }
         served()
     }
 }
 
 /// The reason phrase reported on Apple platforms (AM-243). URLSession does
-/// not expose the server's phrase, so the head carries the standard RFC 9110
-/// phrase for the status code: not the server's. Codes RFC 9110 does not
-/// define, and its unused 306 and 418, have the empty phrase.
+/// not expose the server's phrase, so the head carries the standard phrase
+/// for the status code, as the IANA HTTP Status Code Registry lists it
+/// (RFC 9110 and the other RFCs it references): not the server's. Codes the
+/// registry does not assign, its "(Unused)" 306 and 418, and temporary
+/// registrations have the empty phrase.
 enum TransportReasonPhrase {
     static func standard(for status: Int) -> String {
         phrases[status] ?? ""
     }
 
-    /// RFC 9110, section 15.
+    /// The IANA HTTP Status Code Registry (last updated 2025-09-15):
+    /// RFC 9110 section 15, plus the codes of RFC 2518, 8297, 4918, 5842,
+    /// 3229, 8470, 6585, 7725, 2295 and 2774.
     private static let phrases: [Int: String] = [
         100: "Continue",
         101: "Switching Protocols",
+        102: "Processing", // RFC 2518
+        103: "Early Hints", // RFC 8297
         200: "OK",
         201: "Created",
         202: "Accepted",
@@ -605,6 +645,9 @@ enum TransportReasonPhrase {
         204: "No Content",
         205: "Reset Content",
         206: "Partial Content",
+        207: "Multi-Status", // RFC 4918
+        208: "Already Reported", // RFC 5842
+        226: "IM Used", // RFC 3229
         300: "Multiple Choices",
         301: "Moved Permanently",
         302: "Found",
@@ -633,13 +676,25 @@ enum TransportReasonPhrase {
         417: "Expectation Failed",
         421: "Misdirected Request",
         422: "Unprocessable Content",
+        423: "Locked", // RFC 4918
+        424: "Failed Dependency", // RFC 4918
+        425: "Too Early", // RFC 8470
         426: "Upgrade Required",
+        428: "Precondition Required", // RFC 6585
+        429: "Too Many Requests", // RFC 6585
+        431: "Request Header Fields Too Large", // RFC 6585
+        451: "Unavailable For Legal Reasons", // RFC 7725
         500: "Internal Server Error",
         501: "Not Implemented",
         502: "Bad Gateway",
         503: "Service Unavailable",
         504: "Gateway Timeout",
         505: "HTTP Version Not Supported",
+        506: "Variant Also Negotiates", // RFC 2295
+        507: "Insufficient Storage", // RFC 4918
+        508: "Loop Detected", // RFC 5842
+        510: "Not Extended", // RFC 2774 (obsoleted, still registered)
+        511: "Network Authentication Required", // RFC 6585
     ]
 }
 

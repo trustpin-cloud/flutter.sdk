@@ -103,6 +103,21 @@ internal class TransportCallTest {
     }
 
     @Test
+    fun startReportsWhetherItEnqueued() {
+        val server = https()
+        server.enqueue(MockResponse().setBody("x"))
+        val spec = request(server.url("/").toString())
+        val live = TransportCall(1, clients.client(null, true), spec, testExecutor) {}
+        assertEquals(true, live.start() as Any?, "a live call is enqueued")
+        headOf(live)
+
+        val cancelled = TransportCall(2, clients.client(null, true), spec, testExecutor) {}
+        cancelled.cancel()
+        assertEquals(false, cancelled.start() as Any?, "a cancelled call is not enqueued")
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
     fun readHonoursMax() {
         val server = https()
         server.enqueue(MockResponse().setBody("0123456789"))

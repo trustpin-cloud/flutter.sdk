@@ -237,4 +237,21 @@ void main() {
     await expectLater(pending, throwsA(dioError(DioExceptionType.cancel)));
     expect(native.last.cancelled, isTrue);
   });
+
+  test('a response dropped unread is cancelled once collected, adapter open',
+      () async {
+    Future<WeakReference<Object>> fetchAndDrop() async {
+      final pending = adapter.fetch(options(), null, null);
+      await settle();
+      native.last.respond();
+      return WeakReference(await pending);
+    }
+
+    final dropped = await fetchAndDrop();
+    final request = native.last;
+    await collectGarbageUntil(() => request.cancelled);
+    expect(dropped.target, isNull, reason: 'the response was collected');
+    expect(request.cancelled, isTrue,
+        reason: 'the live adapter does not keep the exchange alive');
+  });
 }

@@ -223,6 +223,98 @@ internal class TransportPluginTest {
         }
     }
 
+    // --- Session table: idle background sessions leave it ---
+
+    private fun TransportPlugin.detachSession(token: String) =
+        call("detach", mapOf("sessionToken" to token)).value()
+
+    private fun TransportPlugin.reattach(token: String, run: Any?) =
+        call("attach", mapOf("sessionToken" to token, "root" to false, "run" to run))
+
+    /** Many background isolates, one request each: the table stays bounded. */
+    @Test
+    fun idleBackgroundSessionsLeaveTheTable() {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest) = MockResponse().setBody("ok")
+        }
+        val plugin = plugin()
+        plugin.attach("root")
+        repeat(50) { n ->
+            val token = "background-$n"
+            plugin.attach(token, root = false)
+            assertNull(plugin.call("start", startArgs(token, 1)).value())
+            plugin.on(token, "head", 1).value()
+            assertEquals("ok", String(plugin.on(token, "read", 1, "max" to 1024).value() as ByteArray))
+            assertNull(plugin.on(token, "read", 1, "max" to 1024).value())
+            assertNull(plugin.detachSession(token))
+        }
+        assertEquals(1, plugin.sessionCount, "only the root session stays")
+        assertEquals(0, plugin.activeRequests)
+    }
+
+    @Test
+    fun detachKeepsTheRootAndSessionsWithLiveRequests() {
+        server.enqueue(slowHead())
+        val plugin = plugin()
+        plugin.attach("root")
+        plugin.attach("background", root = false)
+        plugin.call("start", startArgs("background", 1)).value()
+        val head = plugin.on("background", "head", 1)
+
+        assertNull(plugin.detachSession("background"))
+        assertNull(plugin.detachSession("root"))
+
+        assertFalse(head.answersWithin(300), "the live request is untouched")
+        assertEquals(200, (head.value() as Map<*, *>)["status"])
+        assertEquals(2, plugin.sessionCount)
+    }
+
+    @Test
+    fun reattachAfterDetachKeepsTheRunRule() {
+        val plugin = plugin()
+        plugin.attach("root")
+        val run = plugin.attach("background", root = false)
+        assertTrue(run is Int, "attach answers the run")
+        plugin.detachSession("background")
+        assertEquals(0, plugin.sessionCount - 1)
+
+        // Same run: the session comes back and can start.
+        assertEquals(run, plugin.reattach("background", run).value())
+        server.enqueue(slowHead())
+        assertNull(plugin.call("start", startArgs("background", 1)).value())
+        plugin.on("background", "cancel", 1).value()
+        plugin.detachSession("background")
+
+        // Hot restart: a session of the earlier run cannot come back.
+        plugin.attach("after-restart")
+        assertEquals("CANCELLED", plugin.reattach("background", run).code())
+        assertEquals("INVALID_ARGUMENTS", plugin.call("start", startArgs("background", 2)).code())
+        assertEquals(1, plugin.sessionCount)
+    }
+
+    @Test
+    fun aBackgroundSessionFromBeforeTheFirstRootRejoinsItsRun() {
+        val plugin = plugin()
+        val run = plugin.attach("background", root = false)
+        plugin.detachSession("background")
+        plugin.attach("root")
+        assertEquals(run, plugin.reattach("background", run).value())
+    }
+
+    // --- Start racing a cancel ---
+
+    @Test
+    fun startCancelledBeforeEnqueueRepliesCancelled() {
+        lateinit var plugin: TransportPlugin
+        // The engine detaches between the table insert and the enqueue.
+        plugin = TransportPlugin(TestTls.clients(), beforeEnqueue = { plugin.unregister() })
+            .also { plugins += it }
+        plugin.attach("a")
+        assertEquals("CANCELLED", plugin.call("start", startArgs("a", 1)).code())
+        assertEquals(0, plugin.activeRequests)
+        assertEquals(0, server.requestCount, "nothing was sent")
+    }
+
     // --- In-flight cap and the transport's own executor ---
 
     @Test

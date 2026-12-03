@@ -78,20 +78,22 @@ internal class TransportCall(
     private class Failure(val code: String, val message: String)
 
     /**
-     * Builds the request and enqueues it. Throws [IllegalArgumentException]
+     * Builds the request and enqueues it. Returns false when the call was
+     * cancelled first: nothing is sent. Throws [IllegalArgumentException]
      * for a request OkHttp cannot express (URL, method, header or body).
      */
-    fun start() {
+    fun start(): Boolean {
         val request = buildRequest()
         val newCall = client.newCall(request)
         synchronized(lock) {
-            if (cancelled) return
+            if (cancelled) return false
             call = newCall
         }
         newCall.enqueue(object : Callback {
             override fun onResponse(call: Call, response: Response) = onHead(response)
             override fun onFailure(call: Call, e: IOException) = onFailed(e)
         })
+        return true
     }
 
     fun head(reply: TransportReply) {

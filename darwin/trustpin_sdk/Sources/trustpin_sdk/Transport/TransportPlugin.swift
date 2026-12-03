@@ -9,6 +9,7 @@ import TrustPinKit
 /// The transport channel's names. Keep in sync with the Dart side.
 enum TransportMethod {
     static let attach = "attach"
+    static let detach = "detach"
     static let start = "start"
     static let write = "write"
     static let finish = "finish"
@@ -20,6 +21,7 @@ enum TransportMethod {
 enum TransportArg {
     static let sessionToken = "sessionToken"
     static let root = "root"
+    static let run = "run"
     static let requestId = "requestId"
     static let instanceId = "instanceId"
     static let method = "method"
@@ -47,30 +49,37 @@ struct TransportKey: Hashable, Sendable {
 ///   touches nothing; `cancel` succeeds (idempotent).
 /// - A request leaves the table when it delivered its end of body or an
 ///   error through `head` or `read`, or was cancelled.
-/// - `attach` registers a session. A background isolate's attach cancels
-///   nothing. A root isolate's attach with a new token is a hot restart: the
-///   requests of every session of the previous run (its root and the
-///   background sessions attached while it was root) are cancelled, and those
-///   tokens can start nothing more. Background sessions attached before the
-///   first root attach belong to the new run. Limit (debug only): a
-///   background isolate attaching after a hot restart but before the new
-///   root isolate's first request counts as the previous run's.
+/// - `attach` registers a session and answers its run (a number that grows
+///   with each hot restart). A background isolate's attach cancels nothing.
+///   A root isolate's attach with a new token is a hot restart: the requests
+///   of every session of the previous run (its root and the background
+///   sessions attached while it was root) are cancelled, and those tokens can
+///   start nothing more. Background sessions attached before the first root
+///   attach belong to the new run. Limit (debug only): a background isolate
+///   attaching after a hot restart but before the new root isolate's first
+///   request counts as the previous run's.
+/// - A background isolate's session `detach` (sent when it has no request
+///   left) drops the session from the table, so isolates that come and go do
+///   not grow it. Only a session without a request in the table is dropped,
+///   never the root's, and nothing is cancelled. The isolate's next request
+///   attaches again with the run it was given; a run that is not the current
+///   one (a hot restart happened meanwhile) is answered `CANCELLED`.
 /// - After `detach` the table is closed: a late `start` is answered
 ///   `CANCELLED` and adds nothing.
 ///
 /// `@unchecked Sendable`: the table is guarded by `lock`.
 final class TransportEngine: @unchecked Sendable {
 
-    /// A session and the root token of its run (nil: no root attached yet).
-    private struct Session {
-        var run: String?
-    }
-
     private let provider: any TransportSessionProvider
     private let verdicts: HandshakeVerdicts
     private let lock = NSLock()
-    private var sessions: [String: Session] = [:]
+    /// Attached tokens, each with its run.
+    private var sessions: [String: Int] = [:]
     private var rootToken: String?
+    /// The current run: 0 before the first root attach, then one more per hot restart.
+    private var run = 0
+    /// The run a background session joins now: before any root, the first root's.
+    private var joinRun: Int { Swift.max(run, 1) }
     private var closed = false
     private var requests: [TransportKey: TransportRequest] = [:]
 
@@ -79,32 +88,44 @@ final class TransportEngine: @unchecked Sendable {
         self.verdicts = verdicts
     }
 
-    /// A Dart isolate attached. Only a root attach with a new token (a hot
-    /// restart) cancels anything: the previous run's requests.
-    func attach(sessionToken token: String, root: Bool) {
+    /// A Dart isolate attached; answers the session's run. Only a root
+    /// attach with a new token (a hot restart) cancels anything: the previous
+    /// run's requests. `priorRun` is the run a background session was given
+    /// before its detach.
+    @discardableResult
+    func attach(sessionToken token: String, root: Bool, run priorRun: Int? = nil) -> TransportResult {
         lock.lock()
         guard !closed else {
             lock.unlock()
-            return
+            return .null
         }
         guard root else {
-            if sessions[token] == nil { sessions[token] = Session(run: rootToken) }
+            if sessions[token] == nil {
+                if let priorRun, priorRun != joinRun {
+                    lock.unlock()
+                    return .failure(TransportError(code: ErrorCode.cancelled,
+                                                   message: "The session belongs to an earlier run"))
+                }
+                sessions[token] = joinRun
+            }
+            let answer = sessions[token]!
             lock.unlock()
-            return
+            return .success(TransportValue(value: answer))
         }
         guard token != rootToken else {
+            let answer = run
             lock.unlock()
-            return
+            return .success(TransportValue(value: answer))
         }
-        let previous = rootToken
+        let first = rootToken == nil
         rootToken = token
-        for (key, session) in sessions where session.run == nil {
-            sessions[key] = Session(run: token)
-        }
-        sessions[token] = Session(run: token)
+        run += 1
+        let current = run
+        sessions[token] = current
         var stale: [TransportRequest] = []
-        if let previous {
-            let staleTokens = Set(sessions.filter { $0.value.run == previous }.map(\.key))
+        // Background sessions attached before the first root have this run.
+        if !first {
+            let staleTokens = Set(sessions.filter { $0.value < current }.map(\.key))
             for staleToken in staleTokens { sessions[staleToken] = nil }
             for (key, request) in requests where staleTokens.contains(key.token) {
                 requests[key] = nil
@@ -113,7 +134,20 @@ final class TransportEngine: @unchecked Sendable {
         }
         lock.unlock()
         for request in stale { request.cancel() }
+        return .success(TransportValue(value: current))
     }
+
+    /// Drops an idle background session from the table; cancels nothing.
+    func detachSession(token: String) {
+        lock.lock()
+        if token != rootToken, !requests.keys.contains(where: { $0.token == token }) {
+            sessions[token] = nil
+        }
+        lock.unlock()
+    }
+
+    /// Attached sessions (tests).
+    var sessionCount: Int { lock.lock(); defer { lock.unlock() }; return sessions.count }
 
     /// The engine went away: the table closes and every request is cancelled.
     func detach() {
@@ -325,7 +359,12 @@ final class TransportPlugin: NSObject, @unchecked Sendable {
                 reply(.failure(TransportError(code: ErrorCode.invalidArguments, message: "Missing root")))
                 return
             }
-            engine.attach(sessionToken: token, root: root)
+            reply(engine.attach(sessionToken: token, root: root,
+                                run: (args[TransportArg.run] as? NSNumber)?.intValue))
+            return
+        }
+        if call.method == TransportMethod.detach {
+            engine.detachSession(token: token)
             reply(.null)
             return
         }

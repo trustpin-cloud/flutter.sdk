@@ -42,15 +42,18 @@ import 'transport_channel.dart';
 ///   host may carry further requests after the pinning configuration
 ///   changes; a request already sent is not recalled.
 /// - **Requests in flight.** On Android an engine carries at most 128
-///   requests at a time (all isolates and clients together); a request
-///   whose response body is neither read to its end nor cancelled keeps its
-///   place. Beyond that, a request fails at once with an
+///   requests at a time: the slots are per engine, shared by all its
+///   isolates and clients. A request whose response body is neither read to
+///   its end nor cancelled keeps its slot until Dart garbage-collects the
+///   response, which then cancels it; read or cancel every response to free
+///   it at once. Beyond the cap, a request fails at once with an
 ///   [http.ClientException] (native code `TOO_MANY_REQUESTS`); it is not
 ///   queued, so the app can retry it when one ends.
 /// - **Reason phrase.** On iOS and macOS, [http.BaseResponse.reasonPhrase]
-///   is the standard RFC 9110 phrase for the status code (empty for a code
-///   RFC 9110 does not define), not the server's: URLSession does not expose
-///   it. On Android it is the server's (empty on HTTP/2).
+///   is the standard phrase of the IANA HTTP Status Code Registry for the
+///   status code (RFC 9110 and the other RFCs the registry lists; empty for
+///   a code the registry does not assign), not the server's: URLSession does
+///   not expose it. On Android it is the server's (empty on HTTP/2).
 /// - **Background isolates.** A client works in a background isolate once
 ///   the isolate has called
 ///   `BackgroundIsolateBinaryMessenger.ensureInitialized` with the root
@@ -76,7 +79,9 @@ class TrustPinHttpClient extends http.BaseClient {
   /// into another isolate (`Isolate.run(() => client.get(url))`) sends with
   /// that isolate's session, never with the one it was created in.
   TransportChannel get _channel => TransportChannel.shared;
-  final Set<TransportExchange> _inFlight = {};
+  /// Weakly held: a response dropped unread stays collectable, so its
+  /// exchange's finalizer frees the native request slot.
+  final Set<WeakReference<TransportExchange>> _inFlight = {};
   bool _closed = false;
 
   @override
@@ -135,8 +140,11 @@ class TrustPinHttpClient extends http.BaseClient {
       exchange.cancel();
       throw http.RequestAbortedException(request.url);
     }
-    _inFlight.add(exchange);
-    unawaited(exchange.done.whenComplete(() => _inFlight.remove(exchange)));
+    final tracked = WeakReference(exchange);
+    _inFlight
+      ..removeWhere((e) => e.target == null)
+      ..add(tracked);
+    unawaited(exchange.done.whenComplete(() => _inFlight.remove(tracked)));
 
     if (request case http.Abortable(:final abortTrigger?)) {
       unawaited(abortTrigger.whenComplete(exchange.cancel));
@@ -183,7 +191,7 @@ class TrustPinHttpClient extends http.BaseClient {
   void close() {
     _closed = true;
     for (final exchange in _inFlight.toList()) {
-      exchange.cancel();
+      exchange.target?.cancel();
     }
   }
 

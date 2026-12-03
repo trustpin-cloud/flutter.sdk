@@ -506,6 +506,149 @@ final class TransportTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(started), 0.5)
     }
 
+    /// The response completes while a write waits: the write is answered
+    /// and the body stream closed, as on Android.
+    func testCompletionReleasesAWaitingWrite() throws {
+        let (request, stalled) = stalledUpload()
+        complete(request)
+        XCTAssertEqual(stalled.wait(1)?.errorCode, "CONNECTION_FAILED", "the waiting write is answered")
+        XCTAssertEqual(request.bodyStreamStatus, .closed)
+
+        let late = PendingReply()
+        request.write(Data([1]), late.reply)
+        XCTAssertEqual(late.wait(1)?.errorCode, "CONNECTION_FAILED")
+        XCTAssertEqual(request.bodyStreamStatus, .closed, "not reopened")
+        let finish = PendingReply()
+        request.finishBody(finish.reply)
+        XCTAssertEqual(finish.wait(1)?.isSuccess, true, "finishing a closed body is a no-op")
+    }
+
+    /// A write that arrives after the response completed opens nothing.
+    func testWriteAfterCompletionDoesNotOpenTheStream() throws {
+        let request = TransportRequest(
+            params: TransportStartParams(
+                sessionToken: "test", requestId: 1, instanceId: nil, method: "POST",
+                url: URL(string: "http://127.0.0.1:9/never")!, headers: [], body: nil,
+                streamedBody: true, followRedirects: true, maxRedirects: 5),
+            instanceId: "default", verdicts: HandshakeVerdicts())
+        complete(request)
+        XCTAssertTrue(request.writerResponds(within: 1))
+        let late = PendingReply()
+        request.write(Data([1]), late.reply)
+        XCTAssertEqual(late.wait(1)?.errorCode, "CONNECTION_FAILED")
+        XCTAssertFalse(request.bodyStreamOpened, "a closed body stream is never opened or scheduled")
+    }
+
+    /// Delivers a head and a normal completion, as the session delegate does.
+    private func complete(_ request: TransportRequest) {
+        let url = URL(string: "http://127.0.0.1:9/never")!
+        let task = URLSession.shared.dataTask(with: url)
+        let response = HTTPURLResponse(url: url, statusCode: 413, httpVersion: "HTTP/1.1",
+                                       headerFields: ["Content-Length": "0"])!
+        XCTAssertTrue(request.receive(response: response))
+        request.complete(error: nil, task: task)
+        task.cancel()
+    }
+
+    // MARK: - Session table: idle background sessions leave it
+
+    /// Many background isolates, one request each: the table stays bounded.
+    func testIdleBackgroundSessionsLeaveTheTable() throws {
+        server = try echoServer()
+        for index in 0..<30 {
+            let token = "background-\(index)"
+            engine.attach(sessionToken: token, root: false)
+            let id = start("http://127.0.0.1:\(server!.port)/bg", token: token)
+            XCTAssertEqual(head(id, token: token)?.isSuccess, true)
+            while let chunk = read(id, token: token), chunk.value != nil {}
+            XCTAssertNil(engine.request(token: token, id))
+            engine.detachSession(token: token)
+        }
+        XCTAssertEqual(engine.sessionCount, 1, "only the root session stays")
+    }
+
+    /// Dart detaches as soon as it hears its last request's end (end of
+    /// body or an error). The request has left the table by then, so the
+    /// session leaves too: the reply comes after the removal, as on Android.
+    func testTheEndIsAnsweredAfterTheRequestLeftTheTable() throws {
+        server = try echoServer()
+        let engine = self.engine!
+        // Replies that detach the session before returning, as an
+        // immediate Dart `detach` handled before the reply thread goes on.
+        func detaching(_ pending: PendingReply, _ token: String,
+                       when ended: @escaping (TransportResult) -> Bool) -> TransportReply {
+            { result in
+                if ended(result) { engine.detachSession(token: token) }
+                pending.reply(result)
+            }
+        }
+
+        // End of body.
+        engine.attach(sessionToken: "eof", root: false)
+        let id = start("http://127.0.0.1:\(server!.port)/eof", token: "eof")
+        XCTAssertEqual(head(id, token: "eof")?.isSuccess, true)
+        var ended = false
+        for _ in 0..<10 where !ended {
+            let pending = PendingReply()
+            engine.read(token: "eof", requestId: id, max: 65536,
+                        reply: detaching(pending, "eof") { $0.isSuccess && $0.value == nil })
+            guard let result = pending.wait() else { break }
+            ended = result.isSuccess && result.value == nil
+        }
+        XCTAssertTrue(ended)
+        XCTAssertEqual(engine.sessionCount, 1, "the session left with its last request")
+
+        // An error through the head.
+        engine.attach(sessionToken: "error", root: false)
+        let failing = start("http://127.0.0.1:9/refused", token: "error")
+        let pending = PendingReply()
+        engine.head(token: "error", requestId: failing,
+                    reply: detaching(pending, "error") { $0.errorCode != nil })
+        XCTAssertNotNil(pending.wait()?.errorCode)
+        XCTAssertEqual(engine.sessionCount, 1, "the session left with its failed request")
+    }
+
+    func testDetachKeepsTheRootAndSessionsWithLiveRequests() throws {
+        server = try echoServer(delay: 1)
+        engine.attach(sessionToken: "background", root: false)
+        let id = start("http://127.0.0.1:\(server!.port)/bg", token: "background")
+        let backgroundHead = PendingReply()
+        engine.head(token: "background", requestId: id, reply: backgroundHead.reply)
+
+        engine.detachSession(token: "background")
+        engine.detachSession(token: "test")
+
+        XCTAssertNil(backgroundHead.wait(0.3), "not cancelled")
+        XCTAssertEqual((backgroundHead.wait()?.value as? [String: Any])?["status"] as? Int, 200)
+        XCTAssertEqual(engine.sessionCount, 2)
+    }
+
+    func testReattachAfterDetachKeepsTheRunRule() throws {
+        let run = engine.attach(sessionToken: "background", root: false).value as? Int
+        XCTAssertNotNil(run, "attach answers the run")
+        engine.detachSession(token: "background")
+        XCTAssertEqual(engine.sessionCount, 1)
+
+        // Same run: the session comes back.
+        XCTAssertEqual(engine.attach(sessionToken: "background", root: false, run: run).value as? Int, run)
+        engine.detachSession(token: "background")
+
+        // Hot restart: a session of the earlier run cannot come back.
+        engine.attach(sessionToken: "after-restart", root: true)
+        XCTAssertEqual(engine.attach(sessionToken: "background", root: false, run: run).errorCode, "CANCELLED")
+        XCTAssertEqual(engine.sessionCount, 1)
+    }
+
+    func testABackgroundSessionFromBeforeTheFirstRootRejoinsItsRun() throws {
+        engine.detach()
+        engine = TransportEngine(provider: provider, verdicts: HandshakeVerdicts())
+        let run = engine.attach(sessionToken: "background", root: false).value as? Int
+        engine.detachSession(token: "background")
+        engine.attach(sessionToken: "test", root: true)
+        XCTAssertNotNil(run)
+        XCTAssertEqual(engine.attach(sessionToken: "background", root: false, run: run).value as? Int, run)
+    }
+
     // MARK: - Instances
 
     func testDefaultIsNeverANamedInstance() throws {
@@ -546,10 +689,27 @@ final class TransportTests: XCTestCase {
         XCTAssertEqual(TransportReasonPhrase.standard(for: 413), "Content Too Large")
         XCTAssertEqual(TransportReasonPhrase.standard(for: 422), "Unprocessable Content")
         XCTAssertEqual(TransportReasonPhrase.standard(for: 505), "HTTP Version Not Supported")
-        XCTAssertEqual(TransportReasonPhrase.standard(for: 306), "", "unused in RFC 9110")
-        XCTAssertEqual(TransportReasonPhrase.standard(for: 418), "", "unused in RFC 9110")
-        XCTAssertEqual(TransportReasonPhrase.standard(for: 299), "", "unknown")
-        XCTAssertEqual(TransportReasonPhrase.standard(for: 429), "", "not in RFC 9110")
+        XCTAssertEqual(TransportReasonPhrase.standard(for: 306), "", "(Unused) in the registry")
+        XCTAssertEqual(TransportReasonPhrase.standard(for: 418), "", "(Unused) in the registry")
+        XCTAssertEqual(TransportReasonPhrase.standard(for: 299), "", "unassigned")
+        XCTAssertEqual(TransportReasonPhrase.standard(for: 104), "", "temporary registration only")
+        XCTAssertEqual(TransportReasonPhrase.standard(for: 599), "", "unassigned")
+    }
+
+    /// The IANA HTTP Status Code Registry codes outside RFC 9110.
+    func testReasonPhraseCoversTheIanaRegistry() {
+        let registered: [Int: String] = [
+            102: "Processing", 103: "Early Hints",
+            207: "Multi-Status", 208: "Already Reported", 226: "IM Used",
+            421: "Misdirected Request", 423: "Locked", 424: "Failed Dependency",
+            425: "Too Early", 428: "Precondition Required", 429: "Too Many Requests",
+            431: "Request Header Fields Too Large", 451: "Unavailable For Legal Reasons",
+            506: "Variant Also Negotiates", 507: "Insufficient Storage", 508: "Loop Detected",
+            510: "Not Extended", 511: "Network Authentication Required",
+        ]
+        for (status, phrase) in registered {
+            XCTAssertEqual(TransportReasonPhrase.standard(for: status), phrase, "\(status)")
+        }
     }
 
     func testHeadCarriesTheStandardPhrase() throws {

@@ -30,6 +30,15 @@ class FakeTransport {
   /// The `root` flag of each `attach`, in order.
   final List<bool?> rootFlags = [];
 
+  /// The `run` argument of each `attach`, in order.
+  final List<Object?> attachRuns = [];
+
+  /// The run `attach` answers.
+  int run = 1;
+
+  /// Tokens of the `detach` calls, in order.
+  final List<String> detaches = [];
+
   /// Error code `start` answers with, when set.
   String? startError;
 
@@ -61,6 +70,11 @@ class FakeTransport {
     if (call.method == 'attach') {
       tokens.add(token);
       rootFlags.add(args['root'] as bool?);
+      attachRuns.add(args['run']);
+      return run;
+    }
+    if (call.method == 'detach') {
+      detaches.add(token);
       return null;
     }
     final id = args['requestId']! as int;
@@ -192,5 +206,19 @@ Map<String, Object?> okHead({
 Future<void> settle() async {
   for (var i = 0; i < 10; i++) {
     await Future<void>.delayed(Duration.zero);
+  }
+}
+
+/// Allocates until [done] holds (a garbage collection ran and its
+/// finalizers fired), or gives up after about two seconds.
+Future<void> collectGarbageUntil(bool Function() done) async {
+  for (var i = 0; i < 100 && !done(); i++) {
+    var junk = <Uint8List>[];
+    for (var j = 0; j < 64; j++) {
+      junk.add(Uint8List(256 * 1024));
+    }
+    junk = const [];
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    await settle();
   }
 }

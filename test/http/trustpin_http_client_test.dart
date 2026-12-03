@@ -287,4 +287,58 @@ void main() {
       isNot(contains('content-length')),
     );
   });
+
+  test('a response dropped unread is cancelled once collected, client open',
+      () async {
+    final client = TrustPinHttpClient();
+    Future<WeakReference<Object>> sendAndDrop() async {
+      final pending = client.send(http.Request('GET', url));
+      await settle();
+      native.last.respond();
+      return WeakReference(await pending);
+    }
+
+    final dropped = await sendAndDrop();
+    final request = native.last;
+    await collectGarbageUntil(() => request.cancelled);
+    expect(dropped.target, isNull, reason: 'the response was collected');
+    expect(request.cancelled, isTrue,
+        reason: 'the live client does not keep the exchange alive');
+    client.close();
+  });
+
+  test('a response being read is never cancelled by collection', () async {
+    final client = TrustPinHttpClient();
+    final pending = client.send(http.Request('GET', url));
+    await settle();
+    native.last.respond();
+    final request = native.last;
+    final chunks = <List<int>>[];
+    final done = Completer<void>();
+    // Only the subscription holds the response from here on.
+    final sub = (await pending)
+        .stream
+        .listen(chunks.add, onDone: done.complete);
+    await settle();
+    request.chunk([1]);
+    await settle();
+    sub.pause();
+    var rounds = 0;
+    await collectGarbageUntil(() => ++rounds > 20);
+    expect(request.cancelled, isFalse, reason: 'paused, still held');
+    sub.resume();
+    await settle();
+    request.chunk([2]);
+    await settle();
+    await collectGarbageUntil(() => ++rounds > 40);
+    expect(request.cancelled, isFalse, reason: 'a read in flight');
+    request.chunk(null);
+    await done.future;
+    expect(chunks, [
+      [1],
+      [2]
+    ]);
+    expect(request.cancelled, isFalse);
+    client.close();
+  });
 }

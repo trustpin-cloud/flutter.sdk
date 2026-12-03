@@ -44,7 +44,9 @@ class TrustPinDioAdapter implements HttpClientAdapter {
   /// into another isolate (`Isolate.run(() => client.get(url))`) sends with
   /// that isolate's session, never with the one it was created in.
   TransportChannel get _channel => TransportChannel.shared;
-  final Set<TransportExchange> _inFlight = {};
+  /// Weakly held: a response dropped unread stays collectable, so its
+  /// exchange's finalizer frees the native request slot.
+  final Set<WeakReference<TransportExchange>> _inFlight = {};
   bool _closed = false;
 
   @override
@@ -118,8 +120,11 @@ class TrustPinDioAdapter implements HttpClientAdapter {
     } on TransportFailure catch (failure) {
       throw _map(failure, options);
     }
-    _inFlight.add(exchange);
-    unawaited(exchange.done.whenComplete(() => _inFlight.remove(exchange)));
+    final tracked = WeakReference(exchange);
+    _inFlight
+      ..removeWhere((e) => e.target == null)
+      ..add(tracked);
+    unawaited(exchange.done.whenComplete(() => _inFlight.remove(tracked)));
     if (_closed) exchange.cancel();
 
     // Dio itself reports the CancelToken's error; the adapter only stops
@@ -217,7 +222,7 @@ class TrustPinDioAdapter implements HttpClientAdapter {
     _closed = true;
     if (force) {
       for (final exchange in _inFlight.toList()) {
-        exchange.cancel();
+        exchange.target?.cancel();
       }
     }
   }

@@ -120,6 +120,100 @@ void main() {
     ]);
   });
 
+  Future<TransportExchange> openOn(TransportChannel on) => on.start(
+        instanceId: null,
+        method: 'GET',
+        url: Uri.parse('https://example.com/b'),
+        headers: const [],
+      );
+
+  Future<void> drain(TransportExchange exchange) async {
+    native.requests.values
+        .firstWhere((r) => r.id == exchange.id && !r.head.isCompleted)
+        .respond();
+    final reading = exchange.body.toList();
+    await settle();
+    native.requests.values.lastWhere((r) => r.id == exchange.id).chunk(null);
+    await reading;
+    await settle();
+  }
+
+  group('session detach', () {
+    test('a background session detaches when its last request ends', () async {
+      native.run = 4;
+      final background = TransportChannel(rootIsolate: false);
+      final first = await openOn(background);
+      expect(native.detaches, isEmpty);
+      await drain(first);
+      expect(native.detaches, [native.tokens.single]);
+
+      // The next request attaches again, with the run it was given.
+      final second = await openOn(background);
+      expect(native.attachRuns, [null, 4]);
+      second.cancel();
+      await settle();
+      expect(native.detaches, hasLength(2));
+      expect(native.methods.toList().sublist(native.methods.length - 2),
+          ['cancel', 'detach'],
+          reason: 'the cancel reaches native before the detach');
+    });
+
+    test('a background session keeps its place while a request is live',
+        () async {
+      final background = TransportChannel(rootIsolate: false);
+      final first = await openOn(background);
+      final second = await openOn(background);
+      first.cancel();
+      await settle();
+      expect(native.detaches, isEmpty, reason: 'the second is still live');
+      await drain(second);
+      expect(native.detaches, hasLength(1));
+    });
+
+    test('a failed start counts as ended', () async {
+      final background = TransportChannel(rootIsolate: false);
+      native.startError = 'TOO_MANY_REQUESTS';
+      await expectLater(openOn(background), throwsA(isA<TransportFailure>()));
+      await settle();
+      expect(native.detaches, hasLength(1));
+    });
+
+    test('the root session never detaches', () async {
+      final exchange = await open();
+      await drain(exchange);
+      exchange.cancel();
+      await settle();
+      expect(native.detaches, isEmpty);
+    });
+  });
+
+  group('finalizer', () {
+    test('a collected exchange cancels its native request', () async {
+      final background = TransportChannel(rootIsolate: false);
+      final exchange = await openOn(background);
+      // What the finalizer runs once the exchange is garbage-collected.
+      background.onExchangeCollected(exchange.id);
+      await settle();
+      expect(native.last.cancelled, isTrue);
+      expect(native.methods.where((m) => m == 'cancel'), hasLength(1));
+      expect(native.detaches, hasLength(1), reason: 'its slot is released');
+
+      background.onExchangeCollected(exchange.id);
+      await settle();
+      expect(native.methods.where((m) => m == 'cancel'), hasLength(1),
+          reason: 'once');
+    });
+
+    test('an exchange that ended sends nothing when collected', () async {
+      final exchange = await open();
+      await drain(exchange);
+      final before = native.calls.length;
+      channel.onExchangeCollected(exchange.id);
+      await settle();
+      expect(native.calls, hasLength(before));
+    });
+  });
+
   test('start sends the request as the protocol says', () async {
     await open(body: Uint8List.fromList([1, 2, 3]));
     final start = native.calls.firstWhere((c) => c.method == 'start');

@@ -153,6 +153,13 @@ class TransportHead {
 /// root isolate. Only a root-isolate attach cancels the requests of earlier
 /// sessions (a hot restart); a background isolate's attach cancels nothing.
 ///
+/// A background isolate's session sends `detach` once it has no request
+/// left (none starting, none open), so native drops its entry: the end of an
+/// isolate is not observable, and isolates that come and go must not grow
+/// native's session table. Its next request attaches again, with the run
+/// native gave it. The root session never detaches. `detach` cancels
+/// nothing, and native keeps a session that still has a request.
+///
 /// A background isolate must call
 /// `BackgroundIsolateBinaryMessenger.ensureInitialized` with the root
 /// isolate's `RootIsolateToken` before its first request.
@@ -170,6 +177,15 @@ class TransportChannel {
   Future<void>? _attached;
   int _lastRequestId = 0;
 
+  /// The run native answered to the last `attach`.
+  int? _run;
+
+  /// Starts not answered yet.
+  int _starting = 0;
+
+  /// Requests started and not ended (nor collected).
+  final Set<int> _open = {};
+
   static String _newToken() {
     final random = Random.secure();
     return List.generate(
@@ -177,13 +193,38 @@ class TransportChannel {
         .join();
   }
 
-  Future<void> _attach() => _attached ??= _invoke<void>(
+  Future<void> _attach() => _attached ??= _invoke<Object>(
         'attach',
-        {'root': _rootIsolate},
-      ).catchError((Object e) {
+        {'root': _rootIsolate, if (_run != null) 'run': _run},
+      ).then((run) {
+        if (run is int) _run = run;
+      }).catchError((Object e) {
         _attached = null; // retried by the next request
         throw e;
       });
+
+  /// A background session with no request left detaches (see the class).
+  void _detachIfIdle() {
+    if (_rootIsolate || _starting > 0 || _open.isNotEmpty) return;
+    if (_attached == null) return;
+    _attached = null;
+    _invoke<void>('detach', const {}).ignore();
+  }
+
+  /// The exchange [id] ended: its cancel, if any, is already sent.
+  void _exchangeEnded(int id) {
+    if (_open.remove(id)) _detachIfIdle();
+  }
+
+  /// The finalizer's callback: the exchange [id] was garbage-collected
+  /// without being read to its end or cancelled, so native still holds its
+  /// request and its slot. Cancels it.
+  @visibleForTesting
+  void onExchangeCollected(int id) {
+    if (!_open.remove(id)) return;
+    _invoke<void>('cancel', {'requestId': id}).ignore();
+    _detachIfIdle();
+  }
 
   /// Starts a request and asks for its head at once. Throws
   /// [TransportFailure] when native refuses it.
@@ -197,19 +238,29 @@ class TransportChannel {
     bool followRedirects = true,
     int maxRedirects = 5,
   }) async {
-    await _attach();
-    final id = ++_lastRequestId;
-    await _invoke<void>('start', {
-      'requestId': id,
-      'instanceId': instanceId,
-      'method': method,
-      'url': url.toString(),
-      'headers': headers,
-      'body': streamed ? null : body,
-      'streamedBody': streamed,
-      'followRedirects': followRedirects,
-      'maxRedirects': maxRedirects,
-    });
+    _starting++;
+    final int id;
+    try {
+      await _attach();
+      id = ++_lastRequestId;
+      await _invoke<void>('start', {
+        'requestId': id,
+        'instanceId': instanceId,
+        'method': method,
+        'url': url.toString(),
+        'headers': headers,
+        'body': streamed ? null : body,
+        'streamedBody': streamed,
+        'followRedirects': followRedirects,
+        'maxRedirects': maxRedirects,
+      });
+    } on Object {
+      _starting--;
+      _detachIfIdle();
+      rethrow;
+    }
+    _starting--;
+    _open.add(id);
     return TransportExchange._(this, id);
   }
 
@@ -240,8 +291,14 @@ class TransportChannel {
 ///
 /// Fail closed: once cancelled (or failed), the head and the body only ever
 /// report the failure, whatever native replies later.
+///
+/// An exchange holds one of its engine's request slots (native caps the
+/// requests in flight per engine, all isolates together) until its body is
+/// read to the end, it fails, or it is cancelled. One dropped without any of
+/// these is cancelled when Dart garbage-collects it, which may be much later.
 class TransportExchange {
   TransportExchange._(this._channel, this.id) {
+    _finalizer.attach(this, _Collected(_channel, id), detach: this);
     _channel._invoke<Object>('head', {'requestId': id}).then(
       (wire) {
         if (_ended != null) return;
@@ -264,6 +321,10 @@ class TransportExchange {
     );
     _head.future.ignore();
   }
+
+  /// Cancels the native request of an exchange collected while open.
+  static final Finalizer<_Collected> _finalizer =
+      Finalizer((c) => c.channel.onExchangeCollected(c.id));
 
   final TransportChannel _channel;
   final int id;
@@ -381,6 +442,7 @@ class TransportExchange {
       _nativeDone = true;
       _channel._invoke<void>('cancel', {'requestId': id}).ignore();
     }
+    _released();
     if (!_head.isCompleted) _head.completeError(error);
     // A listener that cancelled its subscription is gone: nothing to tell.
     // A body not listened to yet keeps the failure for its first listener.
@@ -405,6 +467,7 @@ class TransportExchange {
         if (chunk == null) {
           _nativeDone = true;
           _ended = const TransportFailure('DONE', 'end of body');
+          _released();
           await _body.close();
           if (!_done.isCompleted) _done.complete();
           return;
@@ -423,6 +486,19 @@ class TransportExchange {
     }
   }
 
+  /// Native no longer holds the request: its slot is free.
+  void _released() {
+    _finalizer.detach(this);
+    _channel._exchangeEnded(id);
+  }
+
   @visibleForTesting
   bool get ended => _ended != null;
+}
+
+/// What the finalizer of an exchange needs: never the exchange itself.
+class _Collected {
+  const _Collected(this.channel, this.id);
+  final TransportChannel channel;
+  final int id;
 }

@@ -5,8 +5,8 @@ import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.StandardMethodCodec
-import java.util.concurrent.ExecutorService
-import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.LinkedTransferQueue
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadFactory
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -30,7 +30,8 @@ internal const val TRANSPORT_CHANNEL_NAME = "cloud.trustpin.sdk.flutter/transpor
  * `null` (idempotent).
  *
  * **Attach.** `attach` registers a token, with `root` saying whether it is
- * the root isolate's. A background attach cancels nothing. A root attach
+ * the root isolate's, and answers the token's run (a number that grows with
+ * each hot restart). A background attach cancels nothing. A root attach
  * with a new token is a hot restart: the requests of every earlier session
  * of the previous run (its root and the background isolates attached while
  * it was root) are cancelled and those tokens can start nothing more.
@@ -39,10 +40,18 @@ internal const val TRANSPORT_CHANNEL_NAME = "cloud.trustpin.sdk.flutter/transpor
  * attaches after a hot restart but before the new root isolate's first
  * request counts as the previous run's.
  *
+ * **Session detach.** A background isolate sends `detach` when it has no
+ * request left, and the session leaves the table, so isolates that come and
+ * go do not grow it. Only a session without a request in the table is
+ * dropped, and never the root's: `detach` cancels nothing. The isolate's
+ * next request attaches again with the run it was given; a run that is not
+ * the current one (a hot restart happened meanwhile) is answered `CANCELLED`.
+ *
  * **Limits.** At most [maxInFlight] requests per engine; a `start` above it
  * fails with `TOO_MANY_REQUESTS`. Each request has at most two blocking
- * operations at a time (a body write and a body read, each awaited by Dart),
- * so the executor's `2 * maxInFlight` threads never starve a request. Every
+ * operations at a time (a body write or finish, and a body read, each
+ * awaited by Dart), so at most `2 * maxInFlight` blocking tasks run at once
+ * and the executor's `2 * maxInFlight` threads never starve a request. Every
  * blocking wait ends with its request's cancel (the pipe is cancelled, the
  * call is cancelled), and engine detach cancels everything and stops the
  * executor.
@@ -53,6 +62,11 @@ internal const val TRANSPORT_CHANNEL_NAME = "cloud.trustpin.sdk.flutter/transpor
 internal class TransportPlugin(
     private val clients: PinnedClients = PinnedClients.shared,
     private val maxInFlight: Int = MAX_IN_FLIGHT,
+    /**
+     * Runs between the table insert and the enqueue of a `start`. Tests
+     * only: production passes nothing (a no-op) and nothing can set it later.
+     */
+    private val beforeEnqueue: () -> Unit = {},
 ) : MethodChannel.MethodCallHandler {
 
     companion object {
@@ -69,16 +83,25 @@ internal class TransportPlugin(
     private val lock = Any()
     private val calls = HashMap<Key, Entry>()
 
-    /** Attached tokens, each with the root token of its run (null: no root attached yet). */
-    private val sessions = HashMap<String, String?>()
+    /** Attached tokens, each with its run. */
+    private val sessions = HashMap<String, Int>()
     private var rootToken: String? = null
+
+    /** The current run: 0 before the first root attach, then one more per hot restart. */
+    private var run = 0
+
+    /** The run a background session joins now: before any root, the first root's. */
+    private val joinRun: Int get() = maxOf(run, 1)
     private var closed = false
     private var channel: MethodChannel? = null
 
-    private val executor: ExecutorService = newTransportExecutor(2 * maxInFlight)
+    private val executor: ThreadPoolExecutor = newTransportExecutor(2 * maxInFlight)
 
     /** Requests in this engine's table (tests). */
     val activeRequests: Int get() = synchronized(lock) { calls.size }
+
+    /** Attached sessions (tests). */
+    val sessionCount: Int get() = synchronized(lock) { sessions.size }
 
     fun register(messenger: BinaryMessenger) {
         channel = MethodChannel(
@@ -113,6 +136,7 @@ internal class TransportPlugin(
         try {
             when (call.method) {
                 "attach" -> attach(call, reply)
+                "detach" -> detachSession(call, reply)
                 "start" -> start(call, reply)
                 "write" -> find(call, reply)?.write(call.requireArg<ByteArray>("chunk"), reply)
                 "finish" -> find(call, reply)?.finish(reply)
@@ -136,29 +160,53 @@ internal class TransportPlugin(
     private fun attach(call: MethodCall, reply: TransportReply) {
         val token = call.requireArg<String>("sessionToken")
         val root = call.requireArg<Boolean>("root")
+        val priorRun = (call.argument<Any?>("run") as? Number)?.toInt()
+        var answer = 0
         val stale = synchronized(lock) {
             if (closed) {
                 reply.error(ErrorCode.CANCELLED, "the engine is detached")
                 return
             }
             if (!root) {
-                if (token !in sessions) sessions[token] = rootToken
+                val known = sessions[token]
+                if (known == null) {
+                    // A session coming back after its detach keeps its run.
+                    if (priorRun != null && priorRun != joinRun) {
+                        reply.error(ErrorCode.CANCELLED, "the session belongs to an earlier run")
+                        return
+                    }
+                    sessions[token] = joinRun
+                }
+                answer = sessions.getValue(token)
                 return@synchronized emptyList()
             }
-            if (token == rootToken) return@synchronized emptyList()
-            val previous = rootToken
+            if (token == rootToken) {
+                answer = run
+                return@synchronized emptyList()
+            }
+            val first = rootToken == null
             rootToken = token
-            // Background sessions attached before any root are this run's.
-            for ((t, run) in sessions.entries) if (run == null) sessions[t] = token
-            sessions[token] = token
-            if (previous == null) return@synchronized emptyList()
-            // Hot restart: every session of the previous run is stale.
-            val staleTokens = sessions.filterValues { it == previous }.keys
+            run += 1
+            answer = run
+            sessions[token] = run
+            // Background sessions attached before the first root have this run.
+            if (first) return@synchronized emptyList()
+            // Hot restart: every session of an earlier run is stale.
+            val staleTokens = sessions.filterValues { it < run }.keys
             sessions.keys.removeAll(staleTokens)
             val staleKeys = calls.keys.filter { it.token in staleTokens }
             staleKeys.mapNotNull { calls.remove(it) }
         }
         for (entry in stale) entry.call.cancel()
+        reply.success(answer)
+    }
+
+    /** Drops an idle background session from the table; cancels nothing. */
+    private fun detachSession(call: MethodCall, reply: TransportReply) {
+        val token = call.requireArg<String>("sessionToken")
+        synchronized(lock) {
+            if (token != rootToken && calls.keys.none { it.token == token }) sessions.remove(token)
+        }
         reply.success(null)
     }
 
@@ -196,12 +244,19 @@ internal class TransportPlugin(
             }
             calls[key] = entry
         }
-        try {
+        beforeEnqueue()
+        val enqueued = try {
             transportCall.start()
         } catch (e: IllegalArgumentException) {
             synchronized(lock) { calls.remove(key, entry) }
             transportCall.cancel()
             reply.error(ErrorCode.INVALID_ARGUMENTS, e.message ?: "invalid request")
+            return
+        }
+        if (!enqueued) {
+            // Cancelled between the insert and the enqueue (a detach, a restart).
+            synchronized(lock) { calls.remove(key, entry) }
+            reply.error(ErrorCode.CANCELLED, "request cancelled")
             return
         }
         reply.success(null)
@@ -238,16 +293,45 @@ internal class TransportPlugin(
 }
 
 /**
- * The transport's own executor for blocking body I/O: [threads] daemon
- * threads named [TransportPlugin.THREAD_PREFIX], created on demand and
- * retired after 30 s idle. Never a shared dispatcher, so stalled transfers
- * cannot starve the app's other I/O, and the app's I/O cannot starve them.
+ * The transport's own executor for blocking body I/O, never a shared
+ * dispatcher: stalled transfers cannot starve the app's other I/O, and the
+ * app's I/O cannot starve them.
+ *
+ * A task goes to an idle thread when there is one; otherwise a new daemon
+ * thread (named [TransportPlugin.THREAD_PREFIX]) is created, up to
+ * [maxThreads]. Idle threads retire after [keepAliveMillis]. With every
+ * thread busy a task waits for the next free one: the in-flight cap keeps
+ * blocking tasks within [maxThreads], so a waiting task only waits for a
+ * task that is finishing. A stopped executor refuses work.
  */
-internal fun newTransportExecutor(threads: Int): ExecutorService {
+internal fun newTransportExecutor(maxThreads: Int, keepAliveMillis: Long = 30_000): ThreadPoolExecutor {
     val count = AtomicInteger()
     val factory = ThreadFactory { runnable ->
         Thread(runnable, TransportPlugin.THREAD_PREFIX + count.incrementAndGet()).apply { isDaemon = true }
     }
-    return ThreadPoolExecutor(threads, threads, 30, TimeUnit.SECONDS, LinkedBlockingQueue(), factory)
-        .apply { allowCoreThreadTimeOut(true) }
+    val queue = HandOffQueue()
+    return ThreadPoolExecutor(0, maxThreads, keepAliveMillis, TimeUnit.MILLISECONDS, queue, factory) { task, pool ->
+        // Every thread is busy: wait for the next free one.
+        if (pool.isShutdown) throw RejectedExecutionException("the transport executor is stopped")
+        queue.enqueue(task)
+        if (pool.isShutdown && queue.remove(task)) {
+            throw RejectedExecutionException("the transport executor is stopped")
+        }
+        // Every thread may have retired since they were found busy (this
+        // caller stalled past the keep-alive): a queued task needs a thread.
+        if (pool.poolSize == 0 && queue.remove(task)) pool.execute(task)
+    }
+}
+
+/**
+ * The executor's queue: `offer` hands a task only to a thread already
+ * waiting for work, so the pool grows instead of queueing while below its
+ * maximum; at the maximum the executor's rejection handler queues it.
+ */
+private class HandOffQueue : LinkedTransferQueue<Runnable>() {
+    override fun offer(e: Runnable): Boolean = tryTransfer(e)
+
+    fun enqueue(task: Runnable) {
+        super.offer(task)
+    }
 }
