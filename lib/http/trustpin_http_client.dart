@@ -5,7 +5,7 @@ import 'package:http/http.dart' as http;
 
 import '../src/instance_ids.dart';
 import '../trustpin_sdk.dart';
-import 'transport_channel.dart';
+import '../src/http/transport_channel.dart';
 
 /// An `http` client whose requests are sent by the platform's HTTP client,
 /// pinned by TrustPin in the TLS handshake of every connection.

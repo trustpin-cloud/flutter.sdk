@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:trustpin_sdk/http/transport_channel.dart';
+import 'package:trustpin_sdk/src/http/transport_channel.dart';
 
 import 'fake_transport.dart';
 

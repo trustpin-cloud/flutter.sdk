@@ -1,4 +1,4 @@
-// The Dart side of the native HTTP transport (plan 1.2). Not exported:
+// The Dart side of the native HTTP transport. Not exported:
 // TrustPinHttpClient and TrustPinDioAdapter are the public API.
 
 import 'dart:async';
@@ -47,7 +47,7 @@ const Set<String> trustPinFailureCodes = {
   'INSECURE_REDIRECT',
 };
 
-/// A failed transport request, with the native code (plan 1.2, "Errors").
+/// A failed transport request, with the native code.
 /// The client and the adapter map it to their own exception types.
 class TransportFailure implements Exception {
   const TransportFailure(this.code, this.message);

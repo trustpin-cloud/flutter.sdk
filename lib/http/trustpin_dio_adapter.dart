@@ -5,7 +5,7 @@ import 'package:dio/dio.dart';
 
 import '../src/instance_ids.dart';
 import '../trustpin_sdk.dart';
-import 'transport_channel.dart';
+import '../src/http/transport_channel.dart';
 
 /// A Dio [HttpClientAdapter] whose requests are sent by the platform's HTTP
 /// client, pinned by TrustPin in the TLS handshake of every connection.
