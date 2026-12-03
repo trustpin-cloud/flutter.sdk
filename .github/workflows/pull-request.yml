@@ -36,6 +36,23 @@ jobs:
       - name: Self-test of the online check (stubbed, no network)
         run: scripts/test-verify-action-pins.sh
 
+  release-manifests:
+    # Offline: the committed manifests name only the public native sources
+    # (no local path from tool/local-native.sh or elsewhere), and the check's
+    # own self-test passes.
+    name: Release manifests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: No local native paths
+        run: tool/check-release-manifests.sh
+
+      - name: Self-test of the check and of tool/local-native.sh
+        run: tool/test-check-release-manifests.sh
+
   dart:
     name: Analyze and test (Dart)
     runs-on: ubuntu-latest

@@ -6,8 +6,9 @@ import '../../domain/model/connection_outcome.dart';
 import '../../domain/model/domain_error.dart';
 import '../../domain/repository/network_repository.dart';
 
-/// Backed by [TrustPinHttpClient] (which routes every HTTPS request through
-/// `TrustPin.validateConnection` internally). Body preview is capped at
+/// Backed by [TrustPinHttpClient], which checks each HTTPS host with
+/// `TrustPin.validateConnection` before sending the request on Dart's own,
+/// unpinned connection. Body preview is capped at
 /// [_bodyPreviewLimit] characters here — the data-layer truncation contract.
 class HttpNetworkRepository implements NetworkRepository {
   static const int _bodyPreviewLimit = 200;

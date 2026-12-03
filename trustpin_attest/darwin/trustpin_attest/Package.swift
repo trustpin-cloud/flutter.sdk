@@ -13,9 +13,9 @@ let package = Package(
         .library(name: "trustpin-attest", targets: ["trustpin_attest"])
     ],
     dependencies: [
-        // Same 7.1.x line as the trustpin_sdk plugin, so both plugins share
+        // Same 8.0.x line as the trustpin_sdk plugin, so both plugins share
         // one TrustPinKit and its instances.
-        .package(url: "https://github.com/trustpin-cloud/swift.sdk", .upToNextMinor(from: "7.1.0"))
+        .package(url: "https://github.com/trustpin-cloud/swift.sdk", .upToNextMinor(from: "8.0.0"))
     ],
     targets: [
         .target(

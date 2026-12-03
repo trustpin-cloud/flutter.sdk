@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:plugin_platform_interface/plugin_platform_interface.dart';
 import 'package:trustpin_sdk/trustpin_sdk.dart';
+import 'package:trustpin_sdk/trustpin_sdk_method_channel.dart';
 import 'package:trustpin_sdk/trustpin_sdk_platform_interface.dart';
 
 class _RecordingPlatform extends TrustPinSDKPlatform
@@ -25,21 +26,18 @@ class _RecordingPlatform extends TrustPinSDKPlatform
       Future.value();
 
   @override
-  Future<void> verify(String domain, String certificate,
-          {String? instanceId}) =>
-      Future.value();
-
-  @override
   Future<void> setLogLevel(String logLevel, {String? instanceId}) =>
       Future.value();
 
-  @override
-  Future<String> fetchCertificate(String host,
-          {int port = 443, int? timeoutMs, String? instanceId}) =>
-      Future.value('mock-pem');
+  /// The reply the platform sends for a successful validation.
+  Map<Object?, Object?> reply = const {
+    'isAccepted': true,
+    'matchedPin': 'leafKey',
+    'caCoverage': 'notConfigured',
+  };
 
   @override
-  Future<void> validateConnection(
+  Future<Map<Object?, Object?>> validateConnection(
     String host, {
     int port = 443,
     int? timeoutMs,
@@ -50,8 +48,37 @@ class _RecordingPlatform extends TrustPinSDKPlatform
     if (err != null) {
       return Future.error(err);
     }
-    return Future.value();
+    return Future.value(reply);
   }
+}
+
+/// Every wire string the native bridges send, and the Dart value it decodes to.
+const _matchedPinWire = {
+  'leafCertificate': TrustPinMatchedPin.leafCertificate,
+  'leafKey': TrustPinMatchedPin.leafKey,
+  'issuerKey': TrustPinMatchedPin.issuerKey,
+  'rootKey': TrustPinMatchedPin.rootKey,
+  'noPin': TrustPinMatchedPin.noPin,
+};
+
+const _caCoverageWire = {
+  'matched': TrustPinCACoverage.matched,
+  'notMatched': TrustPinCACoverage.notMatched,
+  'notConfigured': TrustPinCACoverage.notConfigured,
+  'unsupported': TrustPinCACoverage.unsupported,
+  'expired': TrustPinCACoverage.expired,
+  'ineligibleOrigin': TrustPinCACoverage.ineligibleOrigin,
+  'invalidPolicy': TrustPinCACoverage.invalidPolicy,
+  'unavailable': TrustPinCACoverage.unavailable,
+};
+
+Future<TrustPinException> _rejection(Future<Object?> call) async {
+  try {
+    await call;
+  } on TrustPinException catch (e) {
+    return e;
+  }
+  fail('Expected TrustPinException');
 }
 
 class _ValidateCall {
@@ -169,6 +196,212 @@ void main() {
       } on TrustPinException catch (e) {
         expect(e.code, 'VALIDATE_CONNECTION_ERROR');
       }
+    });
+  });
+
+  group('TrustPin.validateConnection outcome', () {
+    late _RecordingPlatform mock;
+
+    setUp(() {
+      mock = _RecordingPlatform();
+      TrustPinSDKPlatform.instance = mock;
+    });
+
+    test('returns outcome', () async {
+      mock.reply = const {
+        'isAccepted': true,
+        'matchedPin': 'issuerKey',
+        'caCoverage': 'matched',
+      };
+
+      final outcome =
+          await TrustPin.shared.validateConnection('api.example.com');
+
+      expect(outcome.isAccepted, isTrue);
+      expect(outcome.matchedPin, TrustPinMatchedPin.issuerKey);
+      expect(outcome.caCoverage, TrustPinCACoverage.matched);
+    });
+
+    test('decodes every matchedPin', () {
+      expect(_matchedPinWire.values.toSet(), TrustPinMatchedPin.values.toSet(),
+          reason: 'every Dart value has a wire string');
+      _matchedPinWire.forEach((wire, value) {
+        final outcome = TrustPinVerificationOutcome.fromMap({
+          'isAccepted': true,
+          'matchedPin': wire,
+          'caCoverage': 'notConfigured',
+        });
+        expect(outcome.matchedPin, value, reason: wire);
+      });
+    });
+
+    test('decodes every caCoverage', () {
+      expect(_caCoverageWire.values.toSet(), TrustPinCACoverage.values.toSet(),
+          reason: 'every Dart value has a wire string');
+      _caCoverageWire.forEach((wire, value) {
+        final outcome = TrustPinVerificationOutcome.fromMap({
+          'isAccepted': false,
+          'matchedPin': 'noPin',
+          'caCoverage': wire,
+        });
+        expect(outcome.caCoverage, value, reason: wire);
+        expect(outcome.isAccepted, isFalse);
+      });
+    });
+
+    test('an unknown or missing value fails closed', () async {
+      for (final reply in <Map<Object?, Object?>>[
+        const {},
+        const {'isAccepted': true, 'matchedPin': 'leafKey'},
+        const {
+          'isAccepted': true,
+          'matchedPin': 'LEAF_KEY',
+          'caCoverage': 'matched',
+        },
+        const {
+          'isAccepted': true,
+          'matchedPin': 'leafKey',
+          'caCoverage': 'somethingNew',
+        },
+        const {
+          'isAccepted': 'true',
+          'matchedPin': 'leafKey',
+          'caCoverage': 'matched',
+        },
+      ]) {
+        mock.reply = reply;
+        final e = await _rejection(
+            TrustPin.shared.validateConnection('api.example.com'));
+        expect(e.code, 'VALIDATE_CONNECTION_ERROR', reason: '$reply');
+      }
+    });
+
+    test('a reply that is not accepted fails closed', () async {
+      mock.reply = const {
+        'isAccepted': false,
+        'matchedPin': 'noPin',
+        'caCoverage': 'notMatched',
+      };
+
+      final e = await _rejection(
+          TrustPin.shared.validateConnection('api.example.com'));
+      expect(e.code, 'VALIDATE_CONNECTION_ERROR');
+    });
+  });
+
+  group('MethodChannelTrustPinSDK.validateConnection', () {
+    late MethodChannelTrustPinSDK platform;
+    late List<MethodCall> calls;
+    Object? reply;
+
+    setUp(() {
+      platform = MethodChannelTrustPinSDK();
+      calls = [];
+      reply = const {
+        'isAccepted': true,
+        'matchedPin': 'rootKey',
+        'caCoverage': 'unsupported',
+      };
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(platform.methodChannel, (call) async {
+        calls.add(call);
+        return reply;
+      });
+    });
+
+    tearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(platform.methodChannel, null);
+    });
+
+    test('null timeout omits timeoutMs', () async {
+      await platform.validateConnection('api.example.com');
+
+      final args = calls.single.arguments as Map;
+      expect(args.containsKey('timeoutMs'), isFalse);
+      expect(args['host'], 'api.example.com');
+      expect(args['port'], 443);
+    });
+
+    test('a timeout is sent in milliseconds', () async {
+      await platform.validateConnection('api.example.com', timeoutMs: 15000);
+
+      expect((calls.single.arguments as Map)['timeoutMs'], 15000);
+    });
+
+    test('returns the reply map', () async {
+      final map = await platform.validateConnection('api.example.com');
+
+      expect(map['matchedPin'], 'rootKey');
+      expect(map['caCoverage'], 'unsupported');
+    });
+
+    test('a null reply fails closed through TrustPin', () async {
+      reply = null;
+      final previous = TrustPinSDKPlatform.instance;
+      TrustPinSDKPlatform.instance = platform;
+      addTearDown(() => TrustPinSDKPlatform.instance = previous);
+
+      final e = await _rejection(
+          TrustPin.shared.validateConnection('api.example.com'));
+      expect(e.code, 'VALIDATE_CONNECTION_ERROR');
+    });
+  });
+
+  group('TrustPin.validateConnection host guard', () {
+    late _RecordingPlatform mock;
+
+    setUp(() {
+      mock = _RecordingPlatform();
+      TrustPinSDKPlatform.instance = mock;
+    });
+
+    Future<void> expectRejected(String host) async {
+      final e = await _rejection(TrustPin.shared.validateConnection(host));
+      expect(e.code, 'INVALID_ARGUMENTS', reason: host);
+      expect(e.message, contains('pass the host only, in ASCII form'),
+          reason: host);
+      expect(mock.calls, isEmpty, reason: '$host must not reach the platform');
+    }
+
+    test('rejects url', () async {
+      await expectRejected('https://api.example.com');
+      await expectRejected('https://api.example.com/');
+      await expectRejected('api.example.com/path');
+    });
+
+    test('rejects host with port', () async {
+      await expectRejected('api.example.com:443');
+      await expectRejected('[::1]:443');
+      await expectRejected('[::1]');
+    });
+
+    test('rejects userinfo', () async {
+      await expectRejected('user@api.example.com');
+      await expectRejected('user:pass@api.example.com');
+    });
+
+    test('rejects whitespace, an empty host and a non-ASCII host', () async {
+      await expectRejected('');
+      await expectRejected(' api.example.com');
+      await expectRejected('api.example.com\n');
+      await expectRejected('api example.com');
+      await expectRejected('bücher.example');
+    });
+
+    test('accepts IPv6 literal', () async {
+      await TrustPin.shared.validateConnection('::1');
+      await TrustPin.shared.validateConnection('2001:db8::1');
+
+      expect(mock.calls.map((c) => c.host), ['::1', '2001:db8::1']);
+    });
+
+    test('accepts a host name, an xn-- name and an IPv4 address', () async {
+      await TrustPin.shared.validateConnection('api.example.com');
+      await TrustPin.shared.validateConnection('xn--bcher-kva.example');
+      await TrustPin.shared.validateConnection('192.0.2.1');
+
+      expect(mock.calls, hasLength(3));
     });
   });
 }

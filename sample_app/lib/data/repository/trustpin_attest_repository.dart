@@ -25,8 +25,9 @@ class TrustPinAttestRepository implements AttestationRepository {
   );
   static const String _apiConfigAsset = 'assets/api-test.json';
 
-  /// Every request goes through TrustPin: pinned, and with the attestation
-  /// header for the attested hosts.
+  /// Every request goes through TrustPinHttpClient: its host checked first
+  /// (the request itself is not pinned), and with the attestation header for
+  /// the attested hosts.
   final TrustPinHttpClient _client;
 
   bool _configured = false;

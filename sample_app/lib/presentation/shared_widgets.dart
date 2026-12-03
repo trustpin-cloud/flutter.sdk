@@ -29,7 +29,6 @@ class StatusHeader extends StatelessWidget {
       Status.notConfigured => 'TrustPin not configured',
       Status.configured => 'TrustPin configured',
       Status.testing => 'Testing connection...',
-      Status.fetching => 'Fetching certificate...',
     };
     final color = status == Status.notConfigured ? Colors.red : Colors.green;
 

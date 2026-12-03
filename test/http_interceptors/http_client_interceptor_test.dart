@@ -66,8 +66,12 @@ void main() {
                   message: 'Configuration validation failed',
                 );
               default:
-                // Successful validation
-                return null;
+                // Successful validation: the accepted outcome.
+                return const {
+                  'isAccepted': true,
+                  'matchedPin': 'leafKey',
+                  'caCoverage': 'notConfigured'
+                };
             }
           case 'setLogLevel':
             return null;

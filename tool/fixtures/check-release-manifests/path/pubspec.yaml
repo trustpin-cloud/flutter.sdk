@@ -1,0 +1,7 @@
+name: trustpin_sdk
+version: 8.0.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  http: ^1.6.0

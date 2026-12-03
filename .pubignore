@@ -23,3 +23,5 @@ Package.resolved
 # Repository tooling, not part of the package.
 release.sh
 /scripts/
+/tool/
+CONTRIBUTING.md

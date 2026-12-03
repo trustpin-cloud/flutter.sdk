@@ -76,36 +76,11 @@ class MethodChannelTrustPinSDK extends TrustPinSDKPlatform {
   }
 
   @override
-  Future<void> verify(String domain, String certificate,
-      {String? instanceId}) async {
-    await methodChannel.invokeMethod('verify', {
-      'domain': domain,
-      'certificate': certificate,
-      'instanceId': instanceId,
-    });
-  }
-
-  @override
   Future<void> setLogLevel(String logLevel, {String? instanceId}) async {
     await methodChannel.invokeMethod('setLogLevel', {
       'logLevel': logLevel,
       'instanceId': instanceId,
     });
-  }
-
-  @override
-  Future<String> fetchCertificate(String host,
-      {int port = 443, int? timeoutMs, String? instanceId}) async {
-    final result = await methodChannel.invokeMethod<String>(
-      'fetchCertificate',
-      {
-        'host': host,
-        'port': port,
-        'timeoutMs': timeoutMs,
-        'instanceId': instanceId,
-      },
-    );
-    return result!;
   }
 
   @override
@@ -126,18 +101,24 @@ class MethodChannelTrustPinSDK extends TrustPinSDKPlatform {
   }
 
   @override
-  Future<void> validateConnection(
+  Future<Map<Object?, Object?>> validateConnection(
     String host, {
     int port = 443,
     int? timeoutMs,
     String? instanceId,
   }) async {
-    await methodChannel.invokeMethod('validateConnection', {
-      'host': host,
-      'port': port,
-      'timeoutMs': timeoutMs,
-      'instanceId': instanceId,
-    });
+    final result = await methodChannel.invokeMapMethod<Object?, Object?>(
+      'validateConnection',
+      {
+        'host': host,
+        'port': port,
+        if (timeoutMs != null) 'timeoutMs': timeoutMs,
+        'instanceId': instanceId,
+      },
+    );
+    // An empty map never decodes, so a missing reply fails closed in
+    // TrustPin.validateConnection.
+    return result ?? const {};
   }
 
   @override

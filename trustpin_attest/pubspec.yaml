@@ -1,6 +1,6 @@
 name: trustpin_attest
 description: "TrustPin app attestation for Flutter: proves to your API that requests come from your genuine app on a genuine device, checked by your own TrustPin verifier."
-version: 7.1.1
+version: 8.0.0
 homepage: https://github.com/trustpin-cloud/flutter.sdk
 repository: https://github.com/trustpin-cloud/flutter.sdk/tree/main/trustpin_attest
 issue_tracker: https://github.com/trustpin-cloud/flutter.sdk/issues
@@ -18,10 +18,10 @@ dependencies:
   flutter:
     sdk: flutter
   plugin_platform_interface: ^2.1.8
-  # The same 7.1.x line as this package: the native attestation module is
+  # The same 8.0.x line as this package: the native attestation module is
   # paired with, and registers itself on, the pinning SDK's instances, so
   # both plugins must resolve the same native SDK version.
-  trustpin_sdk: '>=7.1.0 <7.2.0'
+  trustpin_sdk: '>=8.0.0 <8.1.0'
 
 dev_dependencies:
   flutter_test:

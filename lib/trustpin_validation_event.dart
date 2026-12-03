@@ -8,8 +8,10 @@ import 'trustpin_exception.dart';
 /// an event reaches Dart the connection has already been allowed or rejected,
 /// and nothing done with the event can change that verdict.
 ///
-/// Failure events fire only for *definitive* pin verdicts — `PINS_MISMATCH`,
-/// `ALL_PINS_EXPIRED`, and `DOMAIN_NOT_REGISTERED` (strict mode). Transient
+/// Failure events fire only for *definitive* verdicts — `PINS_MISMATCH`,
+/// `ALL_PINS_EXPIRED`, `DOMAIN_NOT_REGISTERED` (strict mode), and
+/// `PLATFORM_TRUST_FAILED` (the system does not trust the server, or its
+/// certificate is not valid for the host; refused in every mode). Transient
 /// conditions (configuration fetch failures, timeouts, lifecycle errors) fail
 /// verification per the documented error contract but are operational noise,
 /// not pin verdicts, and produce no event. Success events fire when a
@@ -25,7 +27,8 @@ class TrustPinValidationEvent {
   final String domain;
 
   /// The verdict for a failure event, carrying the stable error code
-  /// (`PINS_MISMATCH`, `ALL_PINS_EXPIRED`, or `DOMAIN_NOT_REGISTERED`).
+  /// (`PINS_MISMATCH`, `ALL_PINS_EXPIRED`, `DOMAIN_NOT_REGISTERED`, or
+  /// `PLATFORM_TRUST_FAILED`).
   /// `null` for a success event.
   final TrustPinException? error;
 

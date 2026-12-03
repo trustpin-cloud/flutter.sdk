@@ -28,11 +28,11 @@ verifying tokens in your API are covered at
 
 ```yaml
 dependencies:
-  trustpin_sdk: ^7.1.1
-  trustpin_attest: ^7.1.1
+  trustpin_sdk: ^8.0.0
+  trustpin_attest: ^8.0.0
 ```
 
-Both packages must be on the same version. They wrap the native 7.1.x SDKs
+Both packages must be on the same version. They wrap the native 8.0.x SDKs
 (`TrustPinAttestKit`, `cloud.trustpin:kotlin-attest`).
 
 > **Flutter 3.44.0 or later; iOS and macOS through Swift Package Manager
@@ -152,8 +152,8 @@ dio.interceptors.add(TrustPinDioInterceptor(dio: dio));
   decides.
 - A header the request already carries is never replaced.
 - A redirect never carries the header to another host: the integrations
-  follow redirects of attested `GET` and `HEAD` requests themselves, pinning
-  each hop and asking for its own header.
+  follow redirects of attested `GET` and `HEAD` requests themselves, checking
+  each hop's server with `validateConnection` and asking for its own header.
 
 For other HTTP clients:
 
@@ -168,8 +168,10 @@ and `TrustPin.shared.redirectedRequestHeaders(...)` for each redirect hop.
 For non-HTTP transports (gRPC, WebSockets), `await TrustPinAttest.shared.getToken()`
 and send it in the `TrustPin-Attestation` header.
 
-The interceptors check the server's certificate before each request; the
-request itself goes out on Dart's own connection. Binding the token to the
+The interceptors check the server with `validateConnection` on a separate
+connection before each request; the request itself goes out on Dart's own
+connection, which TrustPin does not check, so they are not certificate
+pinning. Binding the token to the
 session keeps a token useless outside it.
 
 ## Sensitive operations: assertions

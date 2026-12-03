@@ -9,8 +9,9 @@ tabs as the native SDKs' sample apps.
 **Pinning tab**
 - **TrustPin Configuration**: set up pinning with inline credentials, or from
   the native bundle file (`TrustPin-Info.plist`, `trustpin.json`).
-- **Connection Testing**: a pinned HTTPS GET through `TrustPinHttpClient`, and
-  **Fetch Certificate** to see the certificate a server presents.
+- **Connection Testing**: an HTTPS GET through `TrustPinHttpClient`, which
+  checks the host with `validateConnection` first (the request itself is not
+  pinned).
 - **Pinning Log**: the sample's steps, pin-validation events
   (`TrustPin.validationEvents`) and the SDK's own log (`TrustPin.logs`).
 

@@ -4,7 +4,8 @@ import '../repository/configuration_repository.dart';
 import '../repository/logger.dart';
 import '../repository/network_repository.dart';
 
-/// Perform a TrustPin-pinned HTTPS GET against [url].
+/// Perform an HTTPS GET against [url] through `TrustPinHttpClient` (host
+/// checked with `validateConnection` first; the request is not pinned).
 ///
 /// Logs the high-level milestones at info/success/error and the request
 /// details at debug. The body preview is whatever the [NetworkRepository]

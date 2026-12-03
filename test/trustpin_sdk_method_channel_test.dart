@@ -33,55 +33,6 @@ void main() {
               );
             }
             return null;
-          case 'verify':
-            // Validate verify parameters
-            final args = Map<String, dynamic>.from(methodCall.arguments as Map);
-            final domain = args['domain'] as String;
-            final certificate = args['certificate'] as String;
-
-            if (domain.isEmpty) {
-              throw PlatformException(
-                code: 'INVALID_DOMAIN',
-                message: 'Domain cannot be empty',
-              );
-            }
-
-            if (!certificate.contains('BEGIN CERTIFICATE')) {
-              throw PlatformException(
-                code: 'INVALID_SERVER_CERT',
-                message: 'Invalid certificate format',
-              );
-            }
-
-            // Simulate different error scenarios based on domain
-            switch (domain) {
-              case 'pins-mismatch.com':
-                throw PlatformException(
-                  code: 'PINS_MISMATCH',
-                  message: 'Certificate does not match any configured pins',
-                );
-              case 'not-registered.com':
-                throw PlatformException(
-                  code: 'DOMAIN_NOT_REGISTERED',
-                  message: 'Domain not registered for pinning',
-                );
-              case 'expired-pins.com':
-                throw PlatformException(
-                  code: 'ALL_PINS_EXPIRED',
-                  message: 'All pins for the domain have expired',
-                );
-              case 'network-error.com':
-                throw PlatformException(
-                  code: 'ERROR_FETCHING_PINNING_INFO',
-                  message: 'Failed to fetch pinning information',
-                );
-              case 'config-error.com':
-                throw PlatformException(
-                  code: 'CONFIGURATION_VALIDATION_FAILED',
-                  message: 'Configuration validation failed',
-                );
-            }
-            return null;
           case 'setLogLevel':
             final args = Map<String, dynamic>.from(methodCall.arguments as Map);
             final logLevel = args['logLevel'] as String;
@@ -92,25 +43,6 @@ void main() {
               );
             }
             return null;
-          case 'fetchCertificate':
-            final args = Map<String, dynamic>.from(methodCall.arguments as Map);
-            final host = args['host'] as String;
-
-            if (host.isEmpty) {
-              throw PlatformException(
-                code: 'INVALID_ARGUMENTS',
-                message: 'Missing required arguments',
-              );
-            }
-
-            if (host == 'invalid-host.example') {
-              throw PlatformException(
-                code: 'INVALID_SERVER_CERT',
-                message: 'TLS handshake failed',
-              );
-            }
-
-            return '-----BEGIN CERTIFICATE-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA...\n-----END CERTIFICATE-----\n';
           case 'setupWithNativeBundle':
             // Smoke check: every key is present (even if null). Mirrors how
             // the native side reads the dictionary.
@@ -276,105 +208,6 @@ void main() {
       });
     });
 
-    group('verify()', () {
-      const validCertificate = '''
------BEGIN CERTIFICATE-----
-MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA7Q1jx8...
------END CERTIFICATE-----
-''';
-
-      test('should call native verify with correct parameters', () async {
-        await platform.verify('api.example.com', validCertificate);
-
-        expect(methodCalls.length, equals(1));
-        expect(methodCalls[0].method, equals('verify'));
-
-        final args = Map<String, dynamic>.from(methodCalls[0].arguments as Map);
-        expect(args['domain'], equals('api.example.com'));
-        expect(args['certificate'], equals(validCertificate));
-      });
-
-      test('should handle successful verification', () async {
-        expect(() async {
-          await platform.verify('valid.example.com', validCertificate);
-        }, returnsNormally);
-      });
-
-      test('should throw PlatformException for pins mismatch', () async {
-        try {
-          await platform.verify('pins-mismatch.com', validCertificate);
-          fail('Expected PlatformException to be thrown');
-        } on PlatformException catch (e) {
-          expect(e.code, equals('PINS_MISMATCH'));
-          expect(e.message, contains('Certificate does not match'));
-        }
-      });
-
-      test('should throw PlatformException for domain not registered',
-          () async {
-        try {
-          await platform.verify('not-registered.com', validCertificate);
-          fail('Expected PlatformException to be thrown');
-        } on PlatformException catch (e) {
-          expect(e.code, equals('DOMAIN_NOT_REGISTERED'));
-          expect(e.message, contains('Domain not registered'));
-        }
-      });
-
-      test('should throw PlatformException for expired pins', () async {
-        try {
-          await platform.verify('expired-pins.com', validCertificate);
-          fail('Expected PlatformException to be thrown');
-        } on PlatformException catch (e) {
-          expect(e.code, equals('ALL_PINS_EXPIRED'));
-          expect(e.message, contains('pins for the domain have expired'));
-        }
-      });
-
-      test('should throw PlatformException for network errors', () async {
-        try {
-          await platform.verify('network-error.com', validCertificate);
-          fail('Expected PlatformException to be thrown');
-        } on PlatformException catch (e) {
-          expect(e.code, equals('ERROR_FETCHING_PINNING_INFO'));
-          expect(e.message, contains('Failed to fetch'));
-        }
-      });
-
-      test(
-          'should throw PlatformException for configuration validation failure',
-          () async {
-        try {
-          await platform.verify('config-error.com', validCertificate);
-          fail('Expected PlatformException to be thrown');
-        } on PlatformException catch (e) {
-          expect(e.code, equals('CONFIGURATION_VALIDATION_FAILED'));
-          expect(e.message, contains('Configuration validation failed'));
-        }
-      });
-
-      test('should throw PlatformException for invalid certificate format',
-          () async {
-        try {
-          await platform.verify('api.example.com', 'invalid-certificate');
-          fail('Expected PlatformException to be thrown');
-        } on PlatformException catch (e) {
-          expect(e.code, equals('INVALID_SERVER_CERT'));
-          expect(e.message, contains('Invalid certificate format'));
-        }
-      });
-
-      test('should throw PlatformException for empty domain', () async {
-        try {
-          await platform.verify('', validCertificate);
-          fail('Expected PlatformException to be thrown');
-        } on PlatformException catch (e) {
-          expect(e.code, equals('INVALID_DOMAIN'));
-          expect(e.message, contains('Domain cannot be empty'));
-        }
-      });
-    });
-
     group('setLogLevel()', () {
       test('should call native setLogLevel with debug level', () async {
         await platform.setLogLevel('debug');
@@ -414,46 +247,6 @@ MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA7Q1jx8...
         } on PlatformException catch (e) {
           expect(e.code, equals('INVALID_LOG_LEVEL'));
           expect(e.message, contains('Invalid log level'));
-        }
-      });
-    });
-
-    group('fetchCertificate()', () {
-      test('should call native fetchCertificate with correct parameters',
-          () async {
-        final result = await platform.fetchCertificate('api.example.com');
-
-        expect(methodCalls.length, equals(1));
-        expect(methodCalls[0].method, equals('fetchCertificate'));
-
-        final args = Map<String, dynamic>.from(methodCalls[0].arguments as Map);
-        expect(args['host'], equals('api.example.com'));
-        expect(args['port'], equals(443));
-        expect(result, contains('BEGIN CERTIFICATE'));
-      });
-
-      test('should pass custom port', () async {
-        await platform.fetchCertificate('api.example.com', port: 8443);
-
-        final args = Map<String, dynamic>.from(methodCalls[0].arguments as Map);
-        expect(args['host'], equals('api.example.com'));
-        expect(args['port'], equals(8443));
-      });
-
-      test('should return PEM string', () async {
-        final result = await platform.fetchCertificate('api.example.com');
-
-        expect(result, contains('-----BEGIN CERTIFICATE-----'));
-        expect(result, contains('-----END CERTIFICATE-----'));
-      });
-
-      test('should throw PlatformException for TLS failure', () async {
-        try {
-          await platform.fetchCertificate('invalid-host.example');
-          fail('Expected PlatformException to be thrown');
-        } on PlatformException catch (e) {
-          expect(e.code, equals('INVALID_SERVER_CERT'));
-          expect(e.message, contains('TLS handshake failed'));
         }
       });
     });
@@ -631,7 +424,7 @@ MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA7Q1jx8...
         });
 
         await platform.setup('org', 'project', 'key');
-        await platform.verify('domain.com', 'cert');
+        await platform.validateConnection('domain.com');
         await platform.setLogLevel('debug');
       });
 
@@ -652,9 +445,9 @@ MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA7Q1jx8...
                 expect(args['configurationURL'], isA<String>());
               }
               break;
-            case 'verify':
-              expect(args['domain'], isA<String>());
-              expect(args['certificate'], isA<String>());
+            case 'validateConnection':
+              expect(args['host'], isA<String>());
+              expect(args['port'], isA<int>());
               break;
             case 'setLogLevel':
               expect(args['logLevel'], isA<String>());
@@ -664,7 +457,7 @@ MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA7Q1jx8...
         });
 
         await platform.setup('org', 'project', 'key', mode: 'strict');
-        await platform.verify('domain.com', 'cert');
+        await platform.validateConnection('domain.com');
         await platform.setLogLevel('debug');
       });
     });
@@ -689,73 +482,27 @@ MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA7Q1jx8...
       test('should support sequential method calls', () async {
         await platform.setLogLevel('debug');
         await platform.setup('org', 'project', 'key');
-        await platform.verify('api.example.com', '''
------BEGIN CERTIFICATE-----
-MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA7Q1jx8...
------END CERTIFICATE-----
-''');
+        await platform.validateConnection('api.example.com');
 
         expect(methodCalls.length, equals(3));
         expect(methodCalls[0].method, equals('setLogLevel'));
         expect(methodCalls[1].method, equals('setup'));
-        expect(methodCalls[2].method, equals('verify'));
-      });
-
-      test('should support multiple verify calls', () async {
-        await platform.setup('org', 'project', 'key');
-
-        const cert = '''
------BEGIN CERTIFICATE-----
-MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA7Q1jx8...
------END CERTIFICATE-----
-''';
-
-        await platform.verify('api1.example.com', cert);
-        await platform.verify('api2.example.com', cert);
-        await platform.verify('api3.example.com', cert);
-
-        expect(methodCalls.length, equals(4));
-        expect(methodCalls[0].method, equals('setup'));
-        expect(methodCalls[1].method, equals('verify'));
-        expect(methodCalls[2].method, equals('verify'));
-        expect(methodCalls[3].method, equals('verify'));
-
-        final verify1Args =
-            Map<String, dynamic>.from(methodCalls[1].arguments as Map);
-        final verify2Args =
-            Map<String, dynamic>.from(methodCalls[2].arguments as Map);
-        final verify3Args =
-            Map<String, dynamic>.from(methodCalls[3].arguments as Map);
-
-        expect(verify1Args['domain'], equals('api1.example.com'));
-        expect(verify2Args['domain'], equals('api2.example.com'));
-        expect(verify3Args['domain'], equals('api3.example.com'));
+        expect(methodCalls[2].method, equals('validateConnection'));
       });
 
       test('should handle mixed success and failure scenarios', () async {
         await platform.setup('org', 'project', 'key');
 
-        const validCert = '''
------BEGIN CERTIFICATE-----
-MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA7Q1jx8...
------END CERTIFICATE-----
-''';
-
-        // Successful verification
-        await platform.verify('valid.example.com', validCert);
-
-        // Failed verification
+        await platform.validateConnection('valid.example.com');
         try {
-          await platform.verify('pins-mismatch.com', validCert);
+          await platform.validateConnection('pins-mismatch.com');
           fail('Expected PlatformException');
         } on PlatformException catch (e) {
           expect(e.code, equals('PINS_MISMATCH'));
         }
+        await platform.validateConnection('another-valid.com');
 
-        // Another successful verification
-        await platform.verify('another-valid.com', validCert);
-
-        expect(methodCalls.length, equals(4)); // setup + 3 verify calls
+        expect(methodCalls.length, equals(4)); // setup + 3 validations
       });
     });
   });

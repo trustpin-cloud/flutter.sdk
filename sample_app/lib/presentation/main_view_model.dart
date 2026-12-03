@@ -9,7 +9,6 @@ import '../domain/repository/configuration_repository.dart';
 import '../domain/repository/logger.dart';
 import '../domain/usecase/configure_pinning_from_bundle_use_case.dart';
 import '../domain/usecase/configure_pinning_use_case.dart';
-import '../domain/usecase/fetch_certificate_use_case.dart';
 import '../domain/usecase/test_pinned_connection_use_case.dart';
 import 'log_entry.dart';
 import 'ui_action.dart';
@@ -24,8 +23,6 @@ typedef ConfigureFromBundleFactory =
     ConfigurePinningFromBundleUseCase Function(Logger logger);
 typedef TestConnectionFactory =
     TestPinnedConnectionUseCase Function(Logger logger);
-typedef FetchCertificateFactory =
-    FetchCertificateUseCase Function(Logger logger);
 
 /// Orchestrates the Pinning tab's use cases. Holds the canonical
 /// [UiState] and exposes a single [dispatch] entry point — the widget tree
@@ -35,7 +32,6 @@ class MainViewModel extends ChangeNotifier {
   final ConfigureFactory _configure;
   final ConfigureFromBundleFactory _configureFromBundle;
   final TestConnectionFactory _testConnection;
-  final FetchCertificateFactory _fetchCertificate;
 
   UiState _state = UiState.initial;
 
@@ -60,12 +56,10 @@ class MainViewModel extends ChangeNotifier {
     required ConfigureFactory configure,
     required ConfigureFromBundleFactory configureFromBundle,
     required TestConnectionFactory testConnection,
-    required FetchCertificateFactory fetchCertificate,
   }) : _configurationRepository = configurationRepository,
        _configure = configure,
        _configureFromBundle = configureFromBundle,
-       _testConnection = testConnection,
-       _fetchCertificate = fetchCertificate {
+       _testConnection = testConnection {
     _validationEvents = TrustPin.validationEvents.listen(
       _onValidationEvent,
       onError: (Object e) => _logSink.error('Validation event stream: $e'),
@@ -120,8 +114,6 @@ class MainViewModel extends ChangeNotifier {
         await _handleConfigureFromBundle();
       case TestConnectionAction():
         await _handleTestConnection(action.url);
-      case FetchCertificateAction():
-        await _handleFetchCertificate(action.url);
       case ClearLogAction():
         _update((s) => s.copyWith(logEntries: const <LogEntry>[]));
         _logSink.info('Welcome to TrustPin Flutter Sample');
@@ -202,22 +194,6 @@ class MainViewModel extends ChangeNotifier {
           isWorking: false,
           status: s.isConfigured ? Status.configured : Status.notConfigured,
           transientMessage: _messageFor(e),
-        ),
-      );
-    }
-  }
-
-  Future<void> _handleFetchCertificate(String url) async {
-    _update((s) => s.copyWith(isWorking: true, status: Status.fetching));
-    try {
-      await _fetchCertificate(_logSink).call(url);
-    } on DomainError catch (e) {
-      _update((s) => s.copyWith(transientMessage: _messageFor(e)));
-    } finally {
-      _update(
-        (s) => s.copyWith(
-          isWorking: false,
-          status: s.isConfigured ? Status.configured : Status.notConfigured,
         ),
       );
     }

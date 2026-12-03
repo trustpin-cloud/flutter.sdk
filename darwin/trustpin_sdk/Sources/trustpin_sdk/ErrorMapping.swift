@@ -7,8 +7,14 @@ import Foundation
 import TrustPinKit
 
 /// Translates a `TrustPinErrors` case into the stable string code we send to
-/// Dart. Unknown future cases fall through to `INVALID_PROJECT_CONFIG` —
-/// matching the previous behaviour.
+/// Dart. Every case is listed. `TrustPinErrors` comes from a binary framework
+/// built for library evolution, so the switch keeps `@unknown default`: a case
+/// added in a later SDK is a compiler warning here. The plugin's dependency
+/// range admits patch releases only, and native adds cases only in a minor
+/// release, so the default is not reached at run time. If it is, the request
+/// or call is still refused, with `UNKNOWN_ERROR` (the code Dart already uses
+/// for an error it cannot classify) rather than a specific code that would
+/// send the app down the wrong path, such as re-running setup.
 func mapTrustPinError(_ error: TrustPinErrors) -> String {
     switch error {
     case .invalidProjectConfig:          return ErrorCode.invalidProjectConfig
@@ -21,7 +27,8 @@ func mapTrustPinError(_ error: TrustPinErrors) -> String {
     case .domainNotRegistered:           return ErrorCode.domainNotRegistered
     case .timeout:                       return ErrorCode.fetchCertificateTimeout
     case .configIntegrityFailed:         return ErrorCode.configIntegrityFailed
-    @unknown default:                    return ErrorCode.invalidProjectConfig
+    case .platformTrustFailed:           return ErrorCode.platformTrustFailed
+    @unknown default:                    return ErrorCode.unknown
     }
 }
 
@@ -69,8 +76,8 @@ func flutterError(
 // MARK: - Execute helper
 
 /// The async operation produced by a handler's synchronous "parse" phase.
-/// Handlers return a certificate PEM string, a boolean (e.g.
-/// `isConfigurationLoaded`), or no value.
+/// Handlers return a map (e.g. the `validateConnection` outcome), a boolean
+/// (e.g. `isConfigurationLoaded`), or no value.
 typealias HandlerOperation = @Sendable () async throws -> Any?
 
 /// Runs a handler in two phases:

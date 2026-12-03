@@ -48,11 +48,30 @@ class TrustPinException implements Exception {
   /// Returns true if pinning information could not be retrieved.
   bool get isErrorFetchingPinningInfo => code == 'ERROR_FETCHING_PINNING_INFO';
 
-  /// Returns true if the supplied certificate could not be parsed.
+  /// Returns true if the host or port is not usable, or the connection failed
+  /// before the server presented a certificate.
   bool get isInvalidServerCert => code == 'INVALID_SERVER_CERT';
 
   /// Returns true if the certificate was rejected for the given domain.
   bool get isPinsMismatch => code == 'PINS_MISMATCH';
+
+  /// Returns true if the system does not trust the server's certificate
+  /// chain, or the certificate is not valid for the host.
+  ///
+  /// The server is refused in every mode. This can mean the connection was
+  /// intercepted: record it as a security event, and do not treat it as a
+  /// setup problem (do not re-run setup or switch to another client).
+  bool get isPlatformTrustFailed => code == 'PLATFORM_TRUST_FAILED';
+
+  /// Returns true if TrustPin refused the server during the TLS handshake of
+  /// a request sent through the plugin's native HTTP transport, and the
+  /// platform did not report a more precise reason.
+  bool get isHandshakeRejected => code == 'HANDSHAKE_REJECTED';
+
+  /// Returns true if a request sent through the plugin's native HTTP
+  /// transport was redirected from `https` to plain `http`. The redirect is
+  /// refused before anything is sent to the `http` URL.
+  bool get isInsecureRedirect => code == 'INSECURE_REDIRECT';
 
   /// Returns true if no usable pins remain for the given domain.
   bool get isAllPinsExpired => code == 'ALL_PINS_EXPIRED';
@@ -68,8 +87,9 @@ class TrustPinException implements Exception {
   /// check. Treat as a hard stop and do not retry blindly.
   bool get isConfigIntegrityFailed => code == 'CONFIG_INTEGRITY_FAILED';
 
-  /// Returns true if a certificate fetch or configuration wait exceeded its
-  /// timeout.
+  /// Returns true if `TrustPin.validateConnection`, `TrustPin.awaitConfiguration`
+  /// or a configuration wait during a handshake exceeded its time limit. The
+  /// name is kept from 7.x for compatibility.
   bool get isFetchCertificateTimeout => code == 'FETCH_CERTIFICATE_TIMEOUT';
 
   /// Returns true if another `setup` call was already in flight on the same

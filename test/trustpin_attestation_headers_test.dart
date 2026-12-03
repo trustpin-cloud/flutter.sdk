@@ -29,7 +29,7 @@ class _AttestingPlatform extends TrustPinSDKPlatform
   }
 
   @override
-  Future<void> validateConnection(
+  Future<Map<Object?, Object?>> validateConnection(
     String host, {
     int port = 443,
     int? timeoutMs,
@@ -39,6 +39,11 @@ class _AttestingPlatform extends TrustPinSDKPlatform
     if (host == 'mitm.example.com') {
       throw PlatformException(code: 'PINS_MISMATCH', message: 'mismatch');
     }
+    return const {
+      'isAccepted': true,
+      'matchedPin': 'leafKey',
+      'caCoverage': 'notConfigured'
+    };
   }
 
   @override

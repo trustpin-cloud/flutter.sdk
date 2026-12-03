@@ -1,0 +1,7 @@
+name: trustpin_attest
+version: 8.0.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  trustpin_sdk: '>=8.0.0 <8.1.0'

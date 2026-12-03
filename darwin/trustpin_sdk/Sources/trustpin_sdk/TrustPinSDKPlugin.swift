@@ -15,6 +15,14 @@ import AppKit
 /// method-name dispatch.
 public final class TrustPinSDKPlugin: NSObject, FlutterPlugin {
 
+    /// This engine's validation event channel handler; closed on detach.
+    private let validationEvents: PluginValidationHub.StreamHandler
+
+    private init(validationEvents: PluginValidationHub.StreamHandler) {
+        self.validationEvents = validationEvents
+        super.init()
+    }
+
     private static let channelName = "cloud.trustpin.sdk.flutter"
     private static let validationEventsChannelName =
         "cloud.trustpin.sdk.flutter/validation_events"
@@ -44,11 +52,22 @@ public final class TrustPinSDKPlugin: NSObject, FlutterPlugin {
             binaryMessenger: registrar.messenger
         )
         #endif
-        registrar.addMethodCallDelegate(TrustPinSDKPlugin(), channel: channel)
+        // The hub's SDK listener stays installed while any engine is
+        // registered; this engine's Dart sink joins it while Dart listens.
+        let hub = PluginValidationHub.shared
+        hub.attach()
+        let validationEvents = hub.makeStreamHandler()
+        let plugin = TrustPinSDKPlugin(validationEvents: validationEvents)
+        registrar.addMethodCallDelegate(plugin, channel: channel)
+        #if os(iOS)
+        // Published so that iOS calls `detachFromEngine(for:)`. macOS has no
+        // detach callback: there the hub stays attached for the process.
+        registrar.publish(plugin)
+        #endif
 
-        // Validation-verdict telemetry and SDK log routing. Both event
-        // channels stay on the main thread; the stream handlers hop every
-        // event to the main queue before touching the sink.
+        // Validation telemetry and SDK log routing. Both event channels stay
+        // on the main thread; the handlers hop every event to the main queue
+        // before touching the sink.
         #if os(iOS)
         let messenger = registrar.messenger()
         #else
@@ -58,7 +77,7 @@ public final class TrustPinSDKPlugin: NSObject, FlutterPlugin {
             name: validationEventsChannelName,
             binaryMessenger: messenger
         )
-        validationEventsChannel.setStreamHandler(ValidationEventsStreamHandler())
+        validationEventsChannel.setStreamHandler(validationEvents)
 
         let logEventsChannel = FlutterEventChannel(
             name: logEventsChannelName,
@@ -67,14 +86,22 @@ public final class TrustPinSDKPlugin: NSObject, FlutterPlugin {
         logEventsChannel.setStreamHandler(LogEventsStreamHandler())
     }
 
+    #if os(iOS)
+    /// The engine goes away without a Dart-side cancel: drop its sink and
+    /// its share of the hub (the hub removes the SDK listener after the last
+    /// engine).
+    public func detachFromEngine(for registrar: FlutterPluginRegistrar) {
+        validationEvents.close()
+        PluginValidationHub.shared.detach()
+    }
+    #endif
+
     public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
         let box = ResultBox(result)
         switch call.method {
         case Method.setup:                  handleSetup(call, box: box)
         case Method.setupWithNativeBundle:  handleSetupWithNativeBundle(call, box: box)
-        case Method.verify:                 handleVerify(call, box: box)
         case Method.setLogLevel:            handleSetLogLevel(call, box: box)
-        case Method.fetchCertificate:       handleFetchCertificate(call, box: box)
         case Method.validateConnection:     handleValidateConnection(call, box: box)
         case Method.awaitConfiguration:     handleAwaitConfiguration(call, box: box)
         case Method.isConfigurationLoaded:  handleIsConfigurationLoaded(call, box: box)

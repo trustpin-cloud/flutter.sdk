@@ -47,7 +47,6 @@ class _TrustPinSampleAppState extends State<TrustPinSampleApp> {
             configure: _locator.configurePinningUseCase,
             configureFromBundle: _locator.configurePinningFromBundleUseCase,
             testConnection: _locator.testPinnedConnectionUseCase,
-            fetchCertificate: _locator.fetchCertificateUseCase,
           ),
         ),
         ChangeNotifierProvider<AttestationViewModel>(

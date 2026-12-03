@@ -327,16 +327,6 @@ class _ConnectionCard extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 8),
-        WideButton(
-          label: 'Fetch Certificate',
-          busy: state.isWorking && state.status == Status.fetching,
-          onPressed: state.isWorking
-              ? null
-              : () => viewModel.dispatch(
-                  FetchCertificateAction(testUrlController.text),
-                ),
-        ),
-        const SizedBox(height: 8),
         SizedBox(
           width: double.infinity,
           child: OutlinedButton(

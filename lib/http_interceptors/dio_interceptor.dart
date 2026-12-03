@@ -3,7 +3,13 @@ import 'package:dio/dio.dart';
 import '../trustpin_sdk.dart';
 import 'attestation_support.dart';
 
-/// A certificate pinning interceptor for the Dio HTTP client.
+/// A Dio interceptor that checks the server with
+/// [TrustPin.validateConnection] before each HTTPS request is sent.
+///
+/// **This is not certificate pinning.** The check runs on a separate
+/// connection made by the native SDK; the request then goes out on Dio's own
+/// connection, which TrustPin does not check. A server that presents another
+/// certificate to the request's connection is not detected.
 ///
 /// ```dart
 /// final dio = Dio();
@@ -11,7 +17,8 @@ import 'attestation_support.dart';
 /// final response = await dio.get('https://api.example.com/data');
 /// ```
 ///
-/// HTTPS requests are validated; non-HTTPS requests pass through unchanged.
+/// A request is failed when the check refuses its host; non-HTTPS requests
+/// pass through unchanged.
 /// [TrustPin.setup] must have been called on the underlying instance before
 /// making requests.
 ///
@@ -20,7 +27,8 @@ import 'attestation_support.dart';
 /// [TrustPin.attestationHeaders]). A header the request already carries is
 /// never replaced. Dio never follows a redirect of such a request itself:
 /// given the [Dio] instance, this interceptor follows `GET` and `HEAD`
-/// redirects, pinning each hop and asking for its own attestation header;
+/// redirects, checking each hop's server the same way and asking for its own
+/// attestation header;
 /// without it, the redirect response reaches your code.
 class TrustPinDioInterceptor extends Interceptor {
   static const Duration _validateTimeout = Duration(seconds: 10);
@@ -36,8 +44,8 @@ class TrustPinDioInterceptor extends Interceptor {
   final TrustPin _instance;
   final Dio? _dio;
 
-  /// Validates HTTPS requests against [instance] (or [TrustPin.shared] when
-  /// null). [TrustPin.setup] must have been called on that instance before
+  /// Checks the server of each HTTPS request with [instance] (or
+  /// [TrustPin.shared] when null) before it is sent. [TrustPin.setup] must have been called on that instance before
   /// making requests.
   ///
   /// Pass the [dio] this interceptor is added to, so it can follow the
@@ -163,7 +171,7 @@ class TrustPinDioInterceptor extends Interceptor {
       headers: headersForHop(_flatten(options.headers), options.uri, next),
     );
     // The hop goes through the whole interceptor chain again, so it is
-    // pinned by onRequest; the marker keeps its headers as computed here.
+    // checked by onRequest; the marker keeps its headers as computed here.
     final hop = options.copyWith(
       baseUrl: '',
       path: next.toString(),

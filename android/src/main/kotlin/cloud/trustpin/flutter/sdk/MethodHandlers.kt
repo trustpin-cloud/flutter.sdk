@@ -64,20 +64,6 @@ internal fun TrustPinSDKPlugin.handleSetupWithNativeBundle(call: MethodCall, res
     }
 }
 
-internal fun TrustPinSDKPlugin.handleVerify(call: MethodCall, result: Result) {
-    execute(coroutineScope, result, ErrorCode.VERIFY) {
-        val domain = call.requireString(Arg.DOMAIN)
-        val pem = call.requireString(Arg.CERTIFICATE)
-        val instanceId = call.optionalString(Arg.INSTANCE_ID)
-        val certificate = parsePemCertificate(pem)
-
-        suspend {
-            trustPinInstance(instanceId).verify(domain, certificate)
-            null
-        }
-    }
-}
-
 internal fun TrustPinSDKPlugin.handleSetLogLevel(call: MethodCall, result: Result) {
     execute(coroutineScope, result, ErrorCode.SET_LOG_LEVEL) {
         val logLevel = call.requireString(Arg.LOG_LEVEL).toTrustPinLogLevel()
@@ -86,26 +72,6 @@ internal fun TrustPinSDKPlugin.handleSetLogLevel(call: MethodCall, result: Resul
         suspend {
             trustPinInstance(instanceId).setLogLevel(logLevel)
             null
-        }
-    }
-}
-
-internal fun TrustPinSDKPlugin.handleFetchCertificate(call: MethodCall, result: Result) {
-    execute(coroutineScope, result, ErrorCode.FETCH_CERTIFICATE) {
-        val host = call.requireString(Arg.HOST)
-        val port = call.optionalInt(Arg.PORT) ?: DEFAULT_TLS_PORT
-        val timeoutMs = call.optionalInt(Arg.TIMEOUT_MS)
-        val instanceId = call.optionalString(Arg.INSTANCE_ID)
-
-        suspend {
-            val trustPin = trustPinInstance(instanceId)
-            // A null/non-positive timeout defers to the native SDK's default;
-            // the SDK raises TrustPinError.Timeout when the bound is exceeded.
-            if (timeoutMs != null && timeoutMs > 0) {
-                trustPin.fetchCertificate(host, port, timeoutMs.toLong())
-            } else {
-                trustPin.fetchCertificate(host, port)
-            }
         }
     }
 }
@@ -119,21 +85,16 @@ internal fun TrustPinSDKPlugin.handleValidateConnection(call: MethodCall, result
 
         suspend {
             val trustPin = trustPinInstance(instanceId)
-            if (timeoutMs != null && timeoutMs > 0) {
-                // The caller's timeout bounds the composed operation. The
-                // native API takes one bound per call, so the verify phase
-                // gets whatever the fetch phase left of the budget.
-                val start = System.nanoTime()
-                val pem = trustPin.fetchCertificate(host, port, timeoutMs.toLong())
-                val elapsedMs = (System.nanoTime() - start) / 1_000_000
-                val remainingMs = timeoutMs - elapsedMs
-                if (remainingMs <= 0) throw TrustPinError.Timeout
-                trustPin.verify(host, parsePemCertificate(pem), remainingMs)
+            // One native call with one end-to-end bound: the SDK connects,
+            // runs platform trust, the host name check and the pins on that
+            // connection. A null or non-positive timeout keeps the SDK's
+            // default (30 s); the SDK clamps a given one to 10-120 s.
+            val outcome = if (timeoutMs != null && timeoutMs > 0) {
+                trustPin.validateConnection(host, port, timeoutMs.toLong())
             } else {
-                val pem = trustPin.fetchCertificate(host, port)
-                trustPin.verify(host, parsePemCertificate(pem))
+                trustPin.validateConnection(host, port)
             }
-            null
+            outcome.toWire()
         }
     }
 }

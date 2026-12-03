@@ -3,17 +3,25 @@ import 'package:http/http.dart' as http;
 import '../trustpin_sdk.dart';
 import 'attestation_support.dart';
 
-/// A certificate pinning client for the `http` package.
+/// An `http` client that checks the server with
+/// [TrustPin.validateConnection] before each HTTPS request is sent.
 ///
-/// Wraps any [http.Client] and validates HTTPS requests through TrustPin.
-/// Non-HTTPS requests pass through unchanged. [TrustPin.setup] must have
+/// **This is not certificate pinning.** The check runs on a separate
+/// connection made by the native SDK; the request then goes out through the
+/// wrapped [http.Client] on its own connection, which TrustPin does not
+/// check. A server that presents another certificate to the request's
+/// connection is not detected.
+///
+/// A request is failed when the check refuses its host. Non-HTTPS requests
+/// pass through unchanged. [TrustPin.setup] must have
 /// been called on the underlying instance before making requests.
 ///
 /// When the app uses the `trustpin_attest` package, HTTPS requests to its
 /// attested hosts also get the `TrustPin-Attestation` header (see
 /// [TrustPin.attestationHeaders]). A header the request already carries is
 /// never replaced. Redirects of such a request are followed by this client,
-/// so each hop is pinned and gets its own attestation header: the header
+/// so each hop's server is checked the same way and gets its own
+/// attestation header: the header
 /// meant for one host never reaches another.
 class TrustPinHttpClient extends http.BaseClient {
   static const Duration _validateTimeout = Duration(seconds: 10);
@@ -21,8 +29,8 @@ class TrustPinHttpClient extends http.BaseClient {
   final http.Client _inner;
   final TrustPin _instance;
 
-  /// Wraps [_inner] so HTTPS requests are validated by [instance] (or
-  /// [TrustPin.shared] when null). [TrustPin.setup] must have been called
+  /// Wraps [_inner] so the server of each HTTPS request is checked by
+  /// [instance] (or [TrustPin.shared] when null) before it is sent. [TrustPin.setup] must have been called
   /// on that instance before making requests.
   TrustPinHttpClient(
     this._inner, {
