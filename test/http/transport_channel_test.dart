@@ -48,6 +48,78 @@ void main() {
     expect(native.tokens[0], isNot(native.tokens[1]));
   });
 
+  test('every call carries the session token', () async {
+    final exchange = await open(streamed: true);
+    await exchange.sendBody(Stream.value([1, 2, 3]));
+    native.last.respond();
+    await exchange.head;
+    final reading = exchange.body.toList();
+    await settle();
+    native.last.chunk(null);
+    await reading;
+    final other = await open();
+    other.cancel();
+    await settle();
+
+    final token = native.tokens.single;
+    expect(
+      native.methods.toSet(),
+      containsAll(
+          ['attach', 'start', 'write', 'finish', 'head', 'read', 'cancel']),
+    );
+    for (final call in native.calls) {
+      expect((call.arguments as Map)['sessionToken'], token,
+          reason: '${call.method} carries the token');
+    }
+  });
+
+  test('attach says whether this is the root isolate', () async {
+    await open();
+    expect(native.rootFlags, [isTrue]);
+
+    await TransportChannel(rootIsolate: false).start(
+      instanceId: null,
+      method: 'GET',
+      url: Uri.parse('https://example.com/'),
+      headers: const [],
+    );
+    expect(native.rootFlags, [isTrue, isFalse]);
+  });
+
+  test('two sessions with the same request id stay separate', () async {
+    final root = await open();
+    final background = await TransportChannel(rootIsolate: false).start(
+      instanceId: null,
+      method: 'GET',
+      url: Uri.parse('https://example.com/b'),
+      headers: const [],
+    );
+    expect(root.id, background.id, reason: 'ids are per session');
+    expect(native.requests, hasLength(2));
+    final rootRequest =
+        native.requests.values.firstWhere((r) => r.token == native.tokens[0]);
+    final backgroundRequest =
+        native.requests.values.firstWhere((r) => r.token == native.tokens[1]);
+
+    // Cancelling one session's request leaves the other's alone.
+    background.cancel();
+    await settle();
+    expect(backgroundRequest.cancelled, isTrue);
+    expect(rootRequest.cancelled, isFalse);
+
+    // The root request gets its own head and body, nothing of the other.
+    rootRequest.respond(status: 201);
+    expect((await root.head).status, 201);
+    final body = root.body.toList();
+    await settle();
+    rootRequest.chunk([7]);
+    await settle();
+    rootRequest.chunk(null);
+    expect(await body, [
+      [7]
+    ]);
+  });
+
   test('start sends the request as the protocol says', () async {
     await open(body: Uint8List.fromList([1, 2, 3]));
     final start = native.calls.firstWhere((c) => c.method == 'start');

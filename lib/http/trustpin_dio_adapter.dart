@@ -15,7 +15,10 @@ import 'transport_channel.dart';
 /// ```
 ///
 /// The transport is the one of [TrustPinHttpClient]; see it for pinning,
-/// redirects, plain `http` URLs, attestation, the proxy and the limits.
+/// redirects, plain `http` URLs, attestation, the proxy, the limits
+/// (including requests in flight: `TOO_MANY_REQUESTS` is a
+/// [DioExceptionType.connectionError]), the reason phrase and background
+/// isolates.
 ///
 /// - A refused server fails the request with
 ///   [DioExceptionType.badCertificate] and a [TrustPinException] as `error`.
@@ -33,11 +36,14 @@ class TrustPinDioAdapter implements HttpClientAdapter {
   /// An adapter sending through the native client of [instance]
   /// ([TrustPin.shared] when null).
   TrustPinDioAdapter({TrustPin? instance})
-      : _instanceId = instanceIdOf(instance ?? TrustPin.shared),
-        _channel = TransportChannel.shared;
+      : _instanceId = instanceIdOf(instance ?? TrustPin.shared);
 
   final String? _instanceId;
-  final TransportChannel _channel;
+
+  /// The calling isolate's channel, looked up per request: a client copied
+  /// into another isolate (`Isolate.run(() => client.get(url))`) sends with
+  /// that isolate's session, never with the one it was created in.
+  TransportChannel get _channel => TransportChannel.shared;
   final Set<TransportExchange> _inFlight = {};
   bool _closed = false;
 

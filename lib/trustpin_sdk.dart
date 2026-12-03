@@ -114,10 +114,22 @@ class TrustPin {
   /// await pin.setup(config);
   /// await pin.validateConnection('api.example.com');
   /// ```
+  ///
+  /// Throws an [ArgumentError] for `'default'` (use [shared]) and for an
+  /// empty or blank [id], in every build mode: the native SDKs refuse both
+  /// (`TrustPin.instance("default")` is not the default instance on Android,
+  /// iOS or macOS). Other ids the native SDKs refuse (outside
+  /// `[a-zA-Z0-9._-]`) fail each native call with `INVALID_PROJECT_CONFIG`.
   static TrustPin instance(String id) {
-    assert(
-        id != 'default', 'Use TrustPin.shared to access the default instance.');
-    assert(id.trim().isNotEmpty, 'TrustPin instance id cannot be empty.');
+    final trimmed = id.trim();
+    if (trimmed.isEmpty) {
+      throw ArgumentError.value(
+          id, 'id', 'TrustPin instance id cannot be empty');
+    }
+    if (trimmed == 'default') {
+      throw ArgumentError.value(
+          id, 'id', 'use TrustPin.shared to access the default instance');
+    }
     return _instances.putIfAbsent(id, () => TrustPin._(id));
   }
 

@@ -32,9 +32,13 @@ final class PinnedSessions: TransportSessionProvider, @unchecked Sendable {
 
     static let shared = PinnedSessions()
 
-    /// The SDK reports the default instance as `"default"`, a name
-    /// `TrustPin.instance(id:)` refuses, so it cannot clash with a named one.
+    /// The id the SDK reports the default instance under, in validation
+    /// events (the verdict table's key).
     static let defaultInstanceId = "default"
+
+    /// The registry key of the default instance: not a valid instance id, so
+    /// no named instance can share its session.
+    private static let defaultKey = "\u{0}default"
 
     private let lock = NSLock()
     private var routes: [String: TransportRoute] = [:]
@@ -54,27 +58,34 @@ final class PinnedSessions: TransportSessionProvider, @unchecked Sendable {
         return configuration
     }
 
+    /// The route of an instance: no id (or an empty one) is `TrustPin.default`;
+    /// any other id is exactly `TrustPin.instance(id:)`, which refuses
+    /// `"default"` and invalid ids with `invalidProjectConfig`. The same
+    /// rule as Android, where `TrustPin.instance("default")` is refused too:
+    /// an explicit `"default"` never reaches the default instance.
     func route(instanceId: String?) throws -> TransportRoute {
-        let key = instanceId.flatMap { $0.isEmpty ? nil : $0 } ?? Self.defaultInstanceId
+        let named = instanceId.flatMap { $0.isEmpty ? nil : $0 }
+        let key = named ?? Self.defaultKey
         lock.lock()
         defer { lock.unlock() }
         if let route = routes[key] { return route }
 
-        let trustPin = try TrustPinSDKPlugin.instance(id: key == Self.defaultInstanceId ? nil : key)
+        let trustPin = try named.map { try TrustPin.instance(id: $0) } ?? TrustPin.default
+        let verdictInstanceId = named ?? Self.defaultInstanceId
         let delegate = TransportSessionDelegate()
         let queue = OperationQueue()
         queue.maxConcurrentOperationCount = 1
-        queue.name = "cloud.trustpin.flutter.transport.\(key)"
+        queue.name = "cloud.trustpin.flutter.transport.\(verdictInstanceId)"
         let session = URLSession(
             configuration: Self.configuration(),
             delegate: trustPin.makeURLSessionDelegate(forwardingTo: delegate),
             delegateQueue: queue
         )
-        HandshakeVerdicts.shared.watchConfigurationChanges(of: trustPin, instanceId: key)
+        HandshakeVerdicts.shared.watchConfigurationChanges(of: trustPin, instanceId: verdictInstanceId)
         let route = TransportRoute(
             session: session,
             delegate: delegate,
-            verdictInstanceId: key,
+            verdictInstanceId: verdictInstanceId,
             attestation: { request in await trustPin.attestationHeaders(for: request) }
         )
         routes[key] = route

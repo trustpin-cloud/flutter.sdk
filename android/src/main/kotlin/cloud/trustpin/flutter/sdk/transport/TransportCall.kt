@@ -4,8 +4,6 @@ import cloud.trustpin.flutter.sdk.ErrorCode
 import java.io.IOException
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.asExecutor
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.MediaType
@@ -44,9 +42,14 @@ internal class TransportRequest(
  *   (256 KiB): `write` is acknowledged once the pipe has taken the bytes, so
  *   Dart, which awaits each `write`, never has more than the pipe plus one
  *   chunk in flight.
- * - `read` reads from the response body on [io], never on the channel's
- *   serial queue; Dart issues it only while its stream wants data, so nothing
- *   is buffered here beyond one chunk.
+ * - `write` and `read` block on [io], the engine's own transport executor
+ *   (never the channel's serial queue, never a shared dispatcher); Dart
+ *   issues `read` only while its stream wants data, so nothing is buffered
+ *   here beyond one chunk. One `read` at a time.
+ * - Every blocking wait ends with [cancel]: the pipe is cancelled (a blocked
+ *   write fails) and the call is cancelled (a blocked read fails). The
+ *   response is closed by the reading thread when a read is in progress,
+ *   never concurrently with it.
  * - Fail closed: a failure, a refusal or a cancel is answered as an error to
  *   every pending and later call; a response is never delivered after one.
  *
@@ -57,15 +60,9 @@ internal class TransportCall(
     val requestId: Int,
     private val client: OkHttpClient,
     private val spec: TransportRequest,
-    private val io: Executor = IO,
+    private val io: Executor,
     private val onDone: (TransportCall) -> Unit,
 ) {
-    constructor(
-        requestId: Int,
-        client: OkHttpClient,
-        spec: TransportRequest,
-        onDone: (TransportCall) -> Unit,
-    ) : this(requestId, client, spec, IO, onDone)
 
     private val lock = Any()
     private val pipe: Pipe? = if (spec.streamedBody) Pipe(PIPE_SIZE) else null
@@ -73,6 +70,8 @@ internal class TransportCall(
     private var response: Response? = null
     private var failure: Failure? = null
     private var cancelled = false
+    private var reading = false
+    private var closeAfterRead = false
     private var pendingHead: TransportReply? = null
     private val done = AtomicBoolean(false)
 
@@ -115,7 +114,7 @@ internal class TransportCall(
         val once = OnceReply(reply)
         val sink = pipe?.sink ?: return once.error(ErrorCode.INVALID_ARGUMENTS, "the request body is not streamed")
         terminal()?.let { return once.error(it.code, it.message) }
-        io.execute {
+        execute(once) {
             try {
                 sink.write(Buffer().write(chunk), chunk.size.toLong())
                 sink.flush()
@@ -131,7 +130,7 @@ internal class TransportCall(
         val once = OnceReply(reply)
         val sink = pipe?.sink ?: return once.error(ErrorCode.INVALID_ARGUMENTS, "the request body is not streamed")
         terminal()?.let { return once.error(it.code, it.message) }
-        io.execute {
+        execute(once) {
             try {
                 sink.close()
                 once.success(null)
@@ -144,35 +143,66 @@ internal class TransportCall(
 
     fun read(max: Int, reply: TransportReply) {
         val once = OnceReply(reply)
+        var busy = false
         val source = synchronized(lock) {
             when {
                 cancelled -> null
                 failure != null -> null
-                else -> response?.body?.source()
+                reading -> {
+                    busy = true
+                    null
+                }
+                else -> response?.body?.source()?.also { reading = true }
             }
         }
+        if (busy) return once.error(ErrorCode.INVALID_ARGUMENTS, "a read is already pending")
         if (source == null) {
             val f = terminal() ?: Failure(ErrorCode.CONNECTION_FAILED, "no response to read")
             return once.error(f.code, f.message)
         }
         val limit = if (max > 0) max.toLong() else DEFAULT_READ.toLong()
-        io.execute {
-            try {
+        execute(once, onRejected = ::readDone) {
+            // The read is marked done before Dart hears of it, so Dart's next
+            // `read` never finds this one still pending.
+            val answer: () -> Unit = try {
                 val buffer = Buffer()
                 val count = source.read(buffer, limit)
                 if (count == -1L) {
                     finish()
-                    once.success(null)
+                    ({ once.success(null) })
                 } else {
-                    once.success(buffer.readByteArray())
+                    val bytes = buffer.readByteArray()
+                    ({ once.success(bytes) })
                 }
             } catch (e: Exception) {
                 val f = synchronized(lock) {
                     if (cancelled) cancelledFailure else Failure(transportErrorCode(e), transportErrorMessage(e))
                 }
                 finish()
-                once.error(f.code, f.message)
+                ({ once.error(f.code, f.message) })
+            } finally {
+                readDone()
             }
+            answer()
+        }
+    }
+
+    /** The read in progress ended: close the response now if [finish] deferred it. */
+    private fun readDone() {
+        val toClose = synchronized(lock) {
+            reading = false
+            if (closeAfterRead) response else null
+        }
+        toClose?.closeQuietly()
+    }
+
+    /** Runs [work] on [io]; a stopped executor (engine detached) answers `CANCELLED`. */
+    private inline fun execute(once: OnceReply, crossinline onRejected: () -> Unit = {}, crossinline work: () -> Unit) {
+        try {
+            io.execute { work() }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            onRejected()
+            once.cancelled()
         }
     }
 
@@ -227,12 +257,32 @@ internal class TransportCall(
         if (cancelled) cancelledFailure else failure
     }
 
-    /** Leaves the table once, and releases the pipe and the response. */
+    /**
+     * Leaves the table once, and releases the pipe and the response. A read
+     * in progress closes the response itself when it returns (closing it
+     * here would race the reading thread).
+     */
     private fun finish() {
         if (!done.compareAndSet(false, true)) return
         pipe?.cancel()
-        synchronized(lock) { response }?.close()
+        val toClose = synchronized(lock) {
+            if (reading) {
+                closeAfterRead = true
+                null
+            } else {
+                response
+            }
+        }
+        toClose?.closeQuietly()
         onDone(this)
+    }
+
+    private fun Response.closeQuietly() {
+        try {
+            close()
+        } catch (_: Exception) {
+            // Released either way: the call is over.
+        }
     }
 
     private fun buildRequest(): Request {
@@ -290,7 +340,6 @@ internal class TransportCall(
         /** Request-body pipe: the most Dart can have written ahead of the network. */
         const val PIPE_SIZE = 256L * 1024
         const val DEFAULT_READ = 64 * 1024
-        private val IO: Executor = Dispatchers.IO.asExecutor()
         private val cancelledFailure = Failure(ErrorCode.CANCELLED, "the request was cancelled")
         private val NO_BODY = setOf("GET", "HEAD")
         private val REQUIRES_BODY = setOf("POST", "PUT", "PATCH", "PROPPATCH", "REPORT")

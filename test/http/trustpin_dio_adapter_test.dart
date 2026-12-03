@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -64,6 +65,20 @@ void main() {
     await settle();
     native.last.chunk(null);
     expect(await bytes, [7]);
+  });
+
+  test('an adapter sent to another isolate does not carry its session',
+      () async {
+    final sent = await Isolate.run(() => adapter);
+    adapter.fetch(options(), null, null).ignore();
+    sent.fetch(options(), null, null).ignore();
+    await settle();
+    final keys = {
+      for (final c in native.calls.where((c) => c.method == 'start'))
+        '${(c.arguments as Map)['sessionToken']}/${(c.arguments as Map)['requestId']}'
+    };
+    expect(keys, hasLength(2), reason: 'no (token, id) is started twice');
+    sent.close(force: true);
   });
 
   test('connectTimeout', () async {

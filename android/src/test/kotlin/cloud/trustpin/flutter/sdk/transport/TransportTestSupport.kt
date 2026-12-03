@@ -46,11 +46,17 @@ internal object TestTls {
 internal class RecordingReply : TransportReply {
     private val answer = CompletableFuture<Pair<String?, Any?>>()
 
+    /** The name of the thread that answered. */
+    @Volatile var thread: String = ""
+        private set
+
     override fun success(value: Any?) {
+        thread = Thread.currentThread().name
         check(answer.complete(null to value)) { "replied twice" }
     }
 
     override fun error(code: String, message: String) {
+        thread = Thread.currentThread().name
         check(answer.complete(code to message)) { "replied twice" }
     }
 
@@ -79,6 +85,9 @@ internal class RecordingReply : TransportReply {
     }
 }
 
+/** The executor of calls started outside a [TransportPlugin]. */
+internal val testExecutor = newTransportExecutor(64)
+
 internal fun request(
     url: String,
     method: String = "GET",
@@ -91,7 +100,7 @@ internal fun request(
 
 /** Starts [spec] on a new [TransportCall] over [clients] and returns it. */
 internal fun startCall(clients: PinnedClients, spec: TransportRequest, id: Int = 1): TransportCall {
-    val call = TransportCall(id, clients.client(null, spec.followRedirects), spec) {}
+    val call = TransportCall(id, clients.client(null, spec.followRedirects), spec, testExecutor) {}
     call.start()
     return call
 }

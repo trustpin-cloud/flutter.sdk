@@ -41,6 +41,21 @@ import 'transport_channel.dart';
 /// - **Limits** (normative 08, section 4): a connection already open to a
 ///   host may carry further requests after the pinning configuration
 ///   changes; a request already sent is not recalled.
+/// - **Requests in flight.** On Android an engine carries at most 128
+///   requests at a time (all isolates and clients together); a request
+///   whose response body is neither read to its end nor cancelled keeps its
+///   place. Beyond that, a request fails at once with an
+///   [http.ClientException] (native code `TOO_MANY_REQUESTS`); it is not
+///   queued, so the app can retry it when one ends.
+/// - **Reason phrase.** On iOS and macOS, [http.BaseResponse.reasonPhrase]
+///   is the standard RFC 9110 phrase for the status code (empty for a code
+///   RFC 9110 does not define), not the server's: URLSession does not expose
+///   it. On Android it is the server's (empty on HTTP/2).
+/// - **Background isolates.** A client works in a background isolate once
+///   the isolate has called
+///   `BackgroundIsolateBinaryMessenger.ensureInitialized` with the root
+///   isolate's `RootIsolateToken`. Each isolate has its own requests; none
+///   can read or cancel another's.
 ///
 /// Requests implementing [http.Abortable] are supported; aborting, closing
 /// the client, or cancelling the response stream subscription cancels the
@@ -49,15 +64,18 @@ class TrustPinHttpClient extends http.BaseClient {
   /// A client sending through the native client of [instance]
   /// ([TrustPin.shared] when null).
   TrustPinHttpClient({TrustPin? instance})
-      : _instanceId = instanceIdOf(instance ?? TrustPin.shared),
-        _channel = TransportChannel.shared;
+      : _instanceId = instanceIdOf(instance ?? TrustPin.shared);
 
   /// Same as [TrustPinHttpClient.new].
   factory TrustPinHttpClient.create({TrustPin? instance}) =>
       TrustPinHttpClient(instance: instance);
 
   final String? _instanceId;
-  final TransportChannel _channel;
+
+  /// The calling isolate's channel, looked up per request: a client copied
+  /// into another isolate (`Isolate.run(() => client.get(url))`) sends with
+  /// that isolate's session, never with the one it was created in.
+  TransportChannel get _channel => TransportChannel.shared;
   final Set<TransportExchange> _inFlight = {};
   bool _closed = false;
 

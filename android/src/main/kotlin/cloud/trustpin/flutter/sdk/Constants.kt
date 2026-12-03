@@ -37,6 +37,8 @@ internal object ErrorCode {
     // fallbacks for unclassified errors.
     const val INVALID_ARGUMENTS = "INVALID_ARGUMENTS"
     const val CANCELLED = "CANCELLED"
+    // Transport: the engine already has its maximum of requests in flight.
+    const val TOO_MANY_REQUESTS = "TOO_MANY_REQUESTS"
     const val SETUP = "SETUP_ERROR"
     const val SET_LOG_LEVEL = "SET_LOG_LEVEL_ERROR"
     const val VALIDATE_CONNECTION = "VALIDATE_CONNECTION_ERROR"

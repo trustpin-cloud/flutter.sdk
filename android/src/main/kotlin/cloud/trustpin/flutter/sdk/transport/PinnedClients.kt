@@ -1,6 +1,7 @@
 package cloud.trustpin.flutter.sdk.transport
 
-import cloud.trustpin.flutter.sdk.trustPinInstance
+import cloud.trustpin.kotlin.sdk.TrustPin
+import cloud.trustpin.kotlin.sdk.TrustPinError
 import cloud.trustpin.kotlin.sdk.okhttp.trustPin
 import java.util.concurrent.TimeUnit
 import okhttp3.ConnectionPool
@@ -40,7 +41,7 @@ internal class PinnedClients(private val factory: (String?) -> OkHttpClient) {
         private const val DEFAULT_KEY = "\u0000default"
 
         /** The production clients: [transportClientBuilder] pinned with `trustPin(instance)`. */
-        val shared = PinnedClients { id -> transportClientBuilder().trustPin(trustPinInstance(id)).build() }
+        val shared = PinnedClients { id -> transportClientBuilder().trustPin(transportInstance(id)).build() }
     }
 }
 
@@ -68,3 +69,20 @@ internal fun transportClientBuilder(): OkHttpClient.Builder = OkHttpClient.Build
     .followRedirects(true)
     .followSslRedirects(true)
     .addNetworkInterceptor(TransportRedirectGuard())
+
+/**
+ * The native instance a transport request routes to: [TrustPin.default] for
+ * no id, otherwise exactly `TrustPin.instance(id)`. An id the SDK refuses
+ * (`"default"`, blank, outside `[a-zA-Z0-9._-]`; an [IllegalArgumentException]
+ * on Android) fails with [TrustPinError.InvalidProjectConfig], as Swift's
+ * `TrustPin.instance(id:)` does, so both platforms report
+ * `INVALID_PROJECT_CONFIG` and neither falls back to the default instance.
+ */
+internal fun transportInstance(id: String?): TrustPin {
+    if (id.isNullOrEmpty()) return TrustPin.default
+    return try {
+        TrustPin.instance(id)
+    } catch (_: IllegalArgumentException) {
+        throw TrustPinError.InvalidProjectConfig
+    }
+}

@@ -144,17 +144,28 @@ class TransportHead {
 
 /// The transport channel of one isolate session.
 ///
-/// The first request sends `attach` with this session's token, so native
-/// cancels the requests of a previous session (hot restart). Request ids are
-/// unique per session.
+/// Every call carries this session's token, and native keys its requests by
+/// the token and the request id together, so two isolates on one engine (the
+/// root isolate and a background isolate, each with its own session) never
+/// reach each other's requests. Request ids are unique per session.
+///
+/// The first request sends `attach` with the token and whether this is the
+/// root isolate. Only a root-isolate attach cancels the requests of earlier
+/// sessions (a hot restart); a background isolate's attach cancels nothing.
+///
+/// A background isolate must call
+/// `BackgroundIsolateBinaryMessenger.ensureInitialized` with the root
+/// isolate's `RootIsolateToken` before its first request.
 class TransportChannel {
-  TransportChannel([MethodChannel? channel])
-      : _channel = channel ?? const MethodChannel(transportChannelName);
+  TransportChannel({MethodChannel? channel, bool? rootIsolate})
+      : _channel = channel ?? const MethodChannel(transportChannelName),
+        _rootIsolate = rootIsolate ?? RootIsolateToken.instance != null;
 
-  /// The channel the client and the adapter use.
+  /// The channel the client and the adapter use: one per isolate.
   static final TransportChannel shared = TransportChannel();
 
   final MethodChannel _channel;
+  final bool _rootIsolate;
   final String _sessionToken = _newToken();
   Future<void>? _attached;
   int _lastRequestId = 0;
@@ -168,7 +179,7 @@ class TransportChannel {
 
   Future<void> _attach() => _attached ??= _invoke<void>(
         'attach',
-        {'sessionToken': _sessionToken},
+        {'root': _rootIsolate},
       ).catchError((Object e) {
         _attached = null; // retried by the next request
         throw e;
@@ -204,9 +215,13 @@ class TransportChannel {
 
   /// Every error of a channel call becomes a [TransportFailure]: a native
   /// code, or [TransportFailure.channelFailed] for anything else.
+  /// Every call carries the session token.
   Future<T?> _invoke<T>(String method, Map<String, Object?> arguments) async {
     try {
-      return await _channel.invokeMethod<T>(method, arguments);
+      return await _channel.invokeMethod<T>(
+        method,
+        {...arguments, 'sessionToken': _sessionToken},
+      );
     } on PlatformException catch (e) {
       throw TransportFailure(e.code, e.message ?? e.code);
     } on MissingPluginException {

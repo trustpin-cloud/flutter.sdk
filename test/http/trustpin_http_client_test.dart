@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:isolate';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -58,6 +59,42 @@ void main() {
     unawaited(client.send(http.Request('GET', url)));
     await settle();
     expect(native.last.args['instanceId'], 'payments');
+  });
+
+  test('a client sent to another isolate does not carry its session',
+      () async {
+    // Isolate.run(() => client.get(url)) copies the client. A copy that kept
+    // the session would send with the other isolate's token and request-id
+    // counter: two isolates on one session, colliding request ids.
+    final client = TrustPinHttpClient();
+    final copy = await Isolate.run(() => client);
+    unawaited(client.send(http.Request('GET', url)));
+    unawaited(copy.send(http.Request('GET', url)));
+    unawaited(client.send(http.Request('GET', url)));
+    await settle();
+    final starts = native.calls.where((c) => c.method == 'start').toList();
+    expect(starts, hasLength(3));
+    final keys = {
+      for (final c in starts)
+        '${(c.arguments as Map)['sessionToken']}/${(c.arguments as Map)['requestId']}'
+    };
+    expect(keys, hasLength(3), reason: 'no (token, id) is started twice');
+    expect(native.requests, hasLength(3));
+  });
+
+  test('"default" is never a named instance, so it cannot reach native',
+      () async {
+    // Both native SDKs refuse instance("default") (Kotlin: IllegalArgument,
+    // Swift: invalidProjectConfig); Dart refuses it in every build mode, not
+    // only under asserts.
+    expect(() => TrustPin.instance('default'), throwsArgumentError);
+    expect(() => TrustPin.instance(' default '), throwsArgumentError);
+    expect(() => TrustPin.instance('  '), throwsArgumentError);
+
+    unawaited(TrustPinHttpClient().send(http.Request('GET', url)));
+    await settle();
+    expect(native.last.args['instanceId'], isNull,
+        reason: 'the shared instance is sent as no id');
   });
 
   test('streamed request is written with backpressure', () async {

@@ -5,10 +5,13 @@ import 'package:flutter_test/flutter_test.dart';
 
 /// A scripted native side of `cloud.trustpin.sdk.flutter/transport`.
 ///
-/// Each `start` creates a [FakeRequest]. A test answers its `head` and each
-/// of its `read`s by completing the completers the fake exposes, so the
-/// order of channel calls can be observed. `cancel` answers the pending
-/// `head` and `read` with `CANCELLED`, as native does.
+/// Each `start` creates a [FakeRequest], keyed as native keys it: by the
+/// session token and the request id together. A call for a pair that does
+/// not exist fails with `INVALID_ARGUMENTS` (`cancel` succeeds). A test
+/// answers a request's `head` and each of its `read`s by completing the
+/// completers the fake exposes, so the order of channel calls can be
+/// observed. `cancel` answers the pending `head` and `read` with
+/// `CANCELLED`, as native does.
 class FakeTransport {
   FakeTransport() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -19,8 +22,13 @@ class FakeTransport {
       MethodChannel('cloud.trustpin.sdk.flutter/transport');
 
   final List<MethodCall> calls = [];
-  final Map<int, FakeRequest> requests = {};
+
+  /// Keyed by `'<sessionToken>/<requestId>'`.
+  final Map<String, FakeRequest> requests = {};
   final List<String> tokens = [];
+
+  /// The `root` flag of each `attach`, in order.
+  final List<bool?> rootFlags = [];
 
   /// Error code `start` answers with, when set.
   String? startError;
@@ -46,25 +54,37 @@ class FakeTransport {
   Future<Object?> _handle(MethodCall call) async {
     calls.add(call);
     final args = (call.arguments as Map?)?.cast<String, Object?>() ?? {};
+    final token = args['sessionToken'];
+    if (token is! String) {
+      throw PlatformException(code: 'INVALID_ARGUMENTS', message: 'token');
+    }
     if (call.method == 'attach') {
-      tokens.add(args['sessionToken']! as String);
+      tokens.add(token);
+      rootFlags.add(args['root'] as bool?);
       return null;
     }
     final id = args['requestId']! as int;
+    final key = '$token/$id';
     switch (call.method) {
       case 'start':
         if (startError != null) {
           throw PlatformException(code: startError!, message: 'refused');
         }
-        requests[id] = FakeRequest(id, args);
-        if (autoHead != null) requests[id]!.head.complete(autoHead);
+        if (requests.containsKey(key)) {
+          throw PlatformException(code: 'INVALID_ARGUMENTS', message: 'in use');
+        }
+        final request = requests[key] = FakeRequest(id, args, token);
+        if (autoHead != null) request.head.complete(autoHead);
         return null;
       case 'cancel':
-        requests[id]?._cancel();
+        requests[key]?._cancel();
         return null;
     }
-    final request = requests[id];
-    if (request == null || request.cancelled) {
+    final request = requests[key];
+    if (request == null) {
+      throw PlatformException(code: 'INVALID_ARGUMENTS', message: 'unknown');
+    }
+    if (request.cancelled) {
       throw PlatformException(code: 'CANCELLED', message: 'gone');
     }
     switch (call.method) {
@@ -98,9 +118,10 @@ class FakeTransport {
 }
 
 class FakeRequest {
-  FakeRequest(this.id, this.args);
+  FakeRequest(this.id, this.args, this.token);
 
   final int id;
+  final String token;
   final Map<String, Object?> args;
   final List<Uint8List> writes = [];
   final List<Completer<void>> _acks = [];

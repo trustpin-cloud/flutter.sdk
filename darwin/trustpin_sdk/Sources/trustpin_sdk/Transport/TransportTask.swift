@@ -46,6 +46,7 @@ enum TransportLimits {
 
 /// The arguments of `start`.
 struct TransportStartParams: Sendable {
+    let sessionToken: String
     let requestId: Int
     let instanceId: String?
     let method: String
@@ -64,12 +65,13 @@ struct TransportStartParams: Sendable {
 /// Fails closed: once `failure` is set, no head or data is delivered, and
 /// every waiting or later call gets the failure.
 ///
-/// `@unchecked Sendable`: mutable state is guarded by `lock`; the stream
-/// writes run on `writerQueue`, one at a time.
+/// `@unchecked Sendable`: mutable state is guarded by `lock`; the body
+/// stream state (`pendingWrite`, `outputOpen`) is touched only on
+/// `writerQueue`.
 final class TransportRequest: @unchecked Sendable {
 
     let requestId: Int
-    let sessionToken: String?
+    let sessionToken: String
     let instanceId: String
     let startedAt: Date
     private let verdicts: HandshakeVerdicts
@@ -97,21 +99,25 @@ final class TransportRequest: @unchecked Sendable {
     private var followed = 0
     private var records: [[String: Any]] = []
 
-    // Streamed request body.
+    // Streamed request body. The output stream is scheduled on
+    // `writerQueue`: a write that does not fit waits for the stream's
+    // `hasSpaceAvailable` event, holding no thread, and a cancel reaches it
+    // at once.
     private let inputStream: InputStream?
     private let outputStream: OutputStream?
     private var bodyStreamGiven = false
     private var outputOpen = false
+    private var pendingWrite: (data: Data, offset: Int, reply: TransportReply)?
+    private var streamEvents: BodyStreamEvents?
     private let writerQueue = DispatchQueue(label: "cloud.trustpin.flutter.transport.body")
 
     /// Called once, when the request has delivered its end (end of body or an
     /// error through `head` or `read`) or was cancelled: the engine drops it.
     var onTerminal: (@Sendable () -> Void)?
 
-    init(params: TransportStartParams, sessionToken: String?, instanceId: String,
-         verdicts: HandshakeVerdicts) {
+    init(params: TransportStartParams, instanceId: String, verdicts: HandshakeVerdicts) {
         requestId = params.requestId
-        self.sessionToken = sessionToken
+        sessionToken = params.sessionToken
         self.instanceId = instanceId
         self.verdicts = verdicts
         followRedirects = params.followRedirects
@@ -139,6 +145,13 @@ final class TransportRequest: @unchecked Sendable {
     var bufferedBytes: Int { lock.lock(); defer { lock.unlock() }; return buffered }
     var isSuspended: Bool { lock.lock(); defer { lock.unlock() }; return suspended }
     var resumeCount: Int { lock.lock(); defer { lock.unlock() }; return resumes }
+
+    /// Whether the body writer runs new work within `timeout` (tests).
+    func writerResponds(within timeout: TimeInterval) -> Bool {
+        let ran = DispatchSemaphore(value: 0)
+        writerQueue.async { ran.signal() }
+        return ran.wait(timeout: .now() + timeout) == .success
+    }
 
     // MARK: Lifecycle
 
@@ -175,7 +188,13 @@ final class TransportRequest: @unchecked Sendable {
         lock.unlock()
 
         task?.cancel()
-        writerQueue.async { [self] in outputStream?.close() }
+        writerQueue.async { [self] in
+            closeOutput()
+            if let pending = pendingWrite {
+                pendingWrite = nil
+                pending.reply(.failure(delivered))
+            }
+        }
         for waiter in waiters.replies { waiter(.failure(delivered)) }
         if terminal { finish() }
     }
@@ -283,7 +302,9 @@ final class TransportRequest: @unchecked Sendable {
     }
 
     /// Writes `chunk` to the streamed body; replies once the bound stream
-    /// took every byte. Dart awaits each write, so one runs at a time.
+    /// took every byte. Dart awaits each write, so one runs at a time. A
+    /// chunk that does not fit waits for the stream's space event: no thread
+    /// is held and no polling runs while the network is slower than Dart.
     func write(_ chunk: Data, _ reply: @escaping TransportReply) {
         guard streamed, outputStream != nil else {
             reply(.failure(TransportError(code: ErrorCode.invalidArguments, message: "not a streamed body")))
@@ -294,40 +315,13 @@ final class TransportRequest: @unchecked Sendable {
             return
         }
         writerQueue.async { [self] in
-            guard let outputStream else { return }
-            if !outputOpen {
-                outputOpen = true
-                outputStream.open()
+            guard pendingWrite == nil else {
+                reply(.failure(TransportError(code: ErrorCode.invalidArguments, message: "write already pending")))
+                return
             }
-            var offset = 0
-            while offset < chunk.count {
-                if let failure = currentFailure {
-                    reply(.failure(failure))
-                    return
-                }
-                if outputStream.streamStatus == .error || outputStream.streamStatus == .closed {
-                    reply(.failure(currentFailure ?? TransportError(
-                        code: ErrorCode.connectionFailed, message: "Request body stream closed")))
-                    return
-                }
-                guard outputStream.hasSpaceAvailable else {
-                    // The bound pair is full: the request body is not read faster
-                    // than the network takes it. Poll, so a cancel is noticed.
-                    Thread.sleep(forTimeInterval: 0.002)
-                    continue
-                }
-                let written = chunk.withUnsafeBytes { raw in
-                    outputStream.write(raw.bindMemory(to: UInt8.self).baseAddress! + offset,
-                                       maxLength: chunk.count - offset)
-                }
-                if written < 0 {
-                    reply(.failure(currentFailure ?? TransportError(
-                        code: ErrorCode.connectionFailed, message: "Request body stream failed")))
-                    return
-                }
-                offset += written
-            }
-            reply(.null)
+            openOutputIfNeeded()
+            pendingWrite = (chunk, 0, reply)
+            pumpWrite()
         }
     }
 
@@ -338,18 +332,91 @@ final class TransportRequest: @unchecked Sendable {
             return
         }
         writerQueue.async { [self] in
-            guard let outputStream else { return }
             if let failure = currentFailure {
                 reply(.failure(failure))
                 return
             }
-            if !outputOpen {
-                outputOpen = true
-                outputStream.open()
+            guard pendingWrite == nil else {
+                reply(.failure(TransportError(code: ErrorCode.invalidArguments, message: "write still pending")))
+                return
             }
-            outputStream.close()
+            openOutputIfNeeded()
+            closeOutput()
             reply(.null)
         }
+    }
+
+    // MARK: Body stream (on `writerQueue` only)
+
+    /// Opens the output stream with its events delivered on `writerQueue`.
+    private func openOutputIfNeeded() {
+        guard !outputOpen, let outputStream else { return }
+        outputOpen = true
+        let events = BodyStreamEvents { [weak self] event in self?.handle(event) }
+        streamEvents = events
+        outputStream.delegate = events
+        CFWriteStreamSetDispatchQueue(outputStream as CFWriteStream, writerQueue)
+        outputStream.open()
+    }
+
+    private func closeOutput() {
+        guard let outputStream else { return }
+        if outputOpen {
+            outputStream.delegate = nil
+            CFWriteStreamSetDispatchQueue(outputStream as CFWriteStream, nil)
+        }
+        streamEvents = nil
+        outputStream.close()
+    }
+
+    private func handle(_ event: Stream.Event) {
+        if event.contains(.errorOccurred) || event.contains(.endEncountered) {
+            failPendingWrite(message: "Request body stream closed")
+        } else if event.contains(.hasSpaceAvailable) {
+            pumpWrite()
+        }
+    }
+
+    /// Writes as much of the pending chunk as the stream takes now; replies
+    /// when all of it was taken. Otherwise the next space event resumes it.
+    private func pumpWrite() {
+        guard let pending = pendingWrite, let outputStream else { return }
+        if let failure = currentFailure {
+            pendingWrite = nil
+            pending.reply(.failure(failure))
+            return
+        }
+        if outputStream.streamStatus == .error || outputStream.streamStatus == .closed {
+            failPendingWrite(message: "Request body stream closed")
+            return
+        }
+        var offset = pending.offset
+        let data = pending.data
+        while offset < data.count, outputStream.hasSpaceAvailable {
+            let written = data.withUnsafeBytes { raw in
+                outputStream.write(raw.bindMemory(to: UInt8.self).baseAddress! + offset,
+                                   maxLength: data.count - offset)
+            }
+            if written < 0 {
+                failPendingWrite(message: "Request body stream failed")
+                return
+            }
+            if written == 0 { break }
+            offset += written
+        }
+        if offset >= data.count {
+            pendingWrite = nil
+            pending.reply(.null)
+        } else {
+            pendingWrite = (data, offset, pending.reply)
+        }
+    }
+
+    private func failPendingWrite(message: String) {
+        guard let pending = pendingWrite else { return }
+        pendingWrite = nil
+        pending.reply(.failure(currentFailure ?? TransportError(code: ErrorCode.connectionFailed,
+                                                                message: message)))
     }
 
     private var currentFailure: TransportError? {
@@ -463,7 +530,7 @@ final class TransportRequest: @unchecked Sendable {
         }
         let value = TransportValue(value: [
             "status": http.statusCode,
-            "reason": HTTPURLResponse.localizedString(forStatusCode: http.statusCode),
+            "reason": TransportReasonPhrase.standard(for: http.statusCode),
             "headers": headers.flat,
             "url": (http.url ?? lastURL).absoluteString,
             "redirects": records,
@@ -516,6 +583,64 @@ final class TransportRequest: @unchecked Sendable {
         lock.unlock()
         served()
     }
+}
+
+/// The reason phrase reported on Apple platforms (AM-243). URLSession does
+/// not expose the server's phrase, so the head carries the standard RFC 9110
+/// phrase for the status code: not the server's. Codes RFC 9110 does not
+/// define, and its unused 306 and 418, have the empty phrase.
+enum TransportReasonPhrase {
+    static func standard(for status: Int) -> String {
+        phrases[status] ?? ""
+    }
+
+    /// RFC 9110, section 15.
+    private static let phrases: [Int: String] = [
+        100: "Continue",
+        101: "Switching Protocols",
+        200: "OK",
+        201: "Created",
+        202: "Accepted",
+        203: "Non-Authoritative Information",
+        204: "No Content",
+        205: "Reset Content",
+        206: "Partial Content",
+        300: "Multiple Choices",
+        301: "Moved Permanently",
+        302: "Found",
+        303: "See Other",
+        304: "Not Modified",
+        305: "Use Proxy",
+        307: "Temporary Redirect",
+        308: "Permanent Redirect",
+        400: "Bad Request",
+        401: "Unauthorized",
+        402: "Payment Required",
+        403: "Forbidden",
+        404: "Not Found",
+        405: "Method Not Allowed",
+        406: "Not Acceptable",
+        407: "Proxy Authentication Required",
+        408: "Request Timeout",
+        409: "Conflict",
+        410: "Gone",
+        411: "Length Required",
+        412: "Precondition Failed",
+        413: "Content Too Large",
+        414: "URI Too Long",
+        415: "Unsupported Media Type",
+        416: "Range Not Satisfiable",
+        417: "Expectation Failed",
+        421: "Misdirected Request",
+        422: "Unprocessable Content",
+        426: "Upgrade Required",
+        500: "Internal Server Error",
+        501: "Not Implemented",
+        502: "Bad Gateway",
+        503: "Service Unavailable",
+        504: "Gateway Timeout",
+        505: "HTTP Version Not Supported",
+    ]
 }
 
 /// Response header conversion.
@@ -616,5 +741,19 @@ enum TransportErrors {
         }
         return TransportError(code: ErrorCode.connectionFailed,
                               message: "Connection failed (NSURLErrorDomain \(nsError.code))")
+    }
+}
+
+/// The output stream's delegate: forwards its events (delivered on the
+/// request's writer queue) without retaining the request.
+private final class BodyStreamEvents: NSObject, StreamDelegate {
+    private let onEvent: (Stream.Event) -> Void
+
+    init(_ onEvent: @escaping (Stream.Event) -> Void) {
+        self.onEvent = onEvent
+    }
+
+    func stream(_ aStream: Stream, handle eventCode: Stream.Event) {
+        onEvent(eventCode)
     }
 }

@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+import TrustPinKit
 @testable import trustpin_sdk
 
 /// A reply slot: the engine fulfils it once from any thread; the test waits.
@@ -73,7 +74,7 @@ final class TransportTests: XCTestCase {
         super.setUp()
         provider = PlainProvider()
         engine = TransportEngine(provider: provider, verdicts: HandshakeVerdicts())
-        engine.attach(sessionToken: "test")
+        engine.attach(sessionToken: "test", root: true)
     }
 
     override func tearDown() {
@@ -86,11 +87,13 @@ final class TransportTests: XCTestCase {
 
     private func start(_ url: String, method: String = "GET", headers: [String] = [],
                        body: Data? = nil, streamed: Bool = false,
-                       followRedirects: Bool = true, maxRedirects: Int = 5) -> Int {
-        let id = nextId
-        nextId += 1
+                       followRedirects: Bool = true, maxRedirects: Int = 5,
+                       token: String = "test", id fixedId: Int? = nil) -> Int {
+        let id = fixedId ?? nextId
+        if fixedId == nil { nextId += 1 }
         let pending = PendingReply()
         engine.start(TransportStartParams(
+            sessionToken: token,
             requestId: id, instanceId: nil, method: method, url: URL(string: url)!,
             headers: headers, body: body, streamedBody: streamed,
             followRedirects: followRedirects, maxRedirects: maxRedirects
@@ -101,16 +104,34 @@ final class TransportTests: XCTestCase {
         return id
     }
 
-    private func head(_ id: Int) -> TransportResult? {
+    private func head(_ id: Int, token: String = "test") -> TransportResult? {
         let pending = PendingReply()
-        engine.head(requestId: id, reply: pending.reply)
+        engine.head(token: token, requestId: id, reply: pending.reply)
         return pending.wait()
     }
 
-    private func read(_ id: Int, max: Int = 65536, timeout: TimeInterval = 10) -> TransportResult? {
+    private func read(_ id: Int, max: Int = 65536, timeout: TimeInterval = 10,
+                      token: String = "test") -> TransportResult? {
         let pending = PendingReply()
-        engine.read(requestId: id, max: max, reply: pending.reply)
+        engine.read(token: token, requestId: id, max: max, reply: pending.reply)
         return pending.wait(timeout)
+    }
+
+    private func call(_ method: (String, Int, @escaping TransportReply) -> Void,
+                      token: String, id: Int) -> PendingReply {
+        let pending = PendingReply()
+        method(token, id, pending.reply)
+        return pending
+    }
+
+    /// A server that answers each request with its path, after `delay`.
+    private func echoServer(delay: TimeInterval = 0) throws -> LoopbackServer {
+        try LoopbackServer { conn in
+            guard let head = conn.readHead() else { return }
+            if delay > 0 { Thread.sleep(forTimeInterval: delay) }
+            let path = String(head.line.split(separator: " ")[1].dropFirst())
+            conn.write("HTTP/1.1 200 OK\r\nContent-Length: \(path.utf8.count)\r\nConnection: close\r\n\r\n\(path)")
+        }
     }
 
     private func headers(of head: TransportResult?) -> [(String, String)] {
@@ -133,14 +154,14 @@ final class TransportTests: XCTestCase {
         }
         let id = start("http://127.0.0.1:\(server!.port)/upload", method: "POST", streamed: true)
         let headReply = PendingReply()
-        engine.head(requestId: id, reply: headReply.reply)
+        engine.head(token: "test", requestId: id, reply: headReply.reply)
 
         let chunk = Data(repeating: 0x61, count: 65536)
         var accepted = 0
         var stalled: PendingReply?
         for _ in 0..<1024 { // up to 64 MiB
             let pending = PendingReply()
-            engine.write(requestId: id, chunk: chunk, reply: pending.reply)
+            engine.write(token: "test", requestId: id, chunk: chunk, reply: pending.reply)
             guard let result = pending.wait(3) else {
                 stalled = pending
                 break
@@ -157,12 +178,12 @@ final class TransportTests: XCTestCase {
         accepted += chunk.count
         for _ in 0..<4 {
             let pending = PendingReply()
-            engine.write(requestId: id, chunk: chunk, reply: pending.reply)
+            engine.write(token: "test", requestId: id, chunk: chunk, reply: pending.reply)
             XCTAssertEqual(pending.wait()?.isSuccess, true)
             accepted += chunk.count
         }
         let finish = PendingReply()
-        engine.finish(requestId: id, reply: finish.reply)
+        engine.finish(token: "test", requestId: id, reply: finish.reply)
         XCTAssertEqual(finish.wait()?.isSuccess, true)
         let result = headReply.wait(20)
         XCTAssertEqual((result?.value as? [String: Any])?["status"] as? Int, 200)
@@ -184,7 +205,7 @@ final class TransportTests: XCTestCase {
         let id = start("http://127.0.0.1:\(server!.port)/big")
         let result = head(id)
         XCTAssertEqual((result?.value as? [String: Any])?["contentLength"] as? Int, size)
-        let request = try XCTUnwrap(engine.request(id))
+        let request = try XCTUnwrap(engine.request(token: "test", id))
 
         // Nobody reads: the transport suspends the task once its buffer is full.
         let deadline = Date().addingTimeInterval(10)
@@ -203,7 +224,7 @@ final class TransportTests: XCTestCase {
         }
         XCTAssertEqual(total, size)
         XCTAssertGreaterThan(request.resumeCount, 0, "resumed below the low-water mark")
-        XCTAssertNil(engine.request(id), "removed at end of body")
+        XCTAssertNil(engine.request(token: "test", id), "removed at end of body")
     }
 
     // MARK: - Redirect policy
@@ -221,7 +242,7 @@ final class TransportTests: XCTestCase {
         let plainURL = URL(string: "http://127.0.0.1:\(server!.port)/after")!
         let httpsURL = "https://127.0.0.1:\(hang.port)/before"
         let id = start(httpsURL)
-        let request = try XCTUnwrap(engine.request(id))
+        let request = try XCTUnwrap(engine.request(token: "test", id))
         let task = try XCTUnwrap(request.task)
         let response = HTTPURLResponse(url: URL(string: httpsURL)!, statusCode: 302,
                                        httpVersion: "HTTP/1.1", headerFields: ["Location": plainURL.absoluteString])!
@@ -292,12 +313,12 @@ final class TransportTests: XCTestCase {
 
         let streamed = start(base + "/t", method: "POST", streamed: true)
         let headReply = PendingReply()
-        engine.head(requestId: streamed, reply: headReply.reply)
+        engine.head(token: "test", requestId: streamed, reply: headReply.reply)
         let write = PendingReply()
-        engine.write(requestId: streamed, chunk: Data("body".utf8), reply: write.reply)
+        engine.write(token: "test", requestId: streamed, chunk: Data("body".utf8), reply: write.reply)
         _ = write.wait()
         let finish = PendingReply()
-        engine.finish(requestId: streamed, reply: finish.reply)
+        engine.finish(token: "test", requestId: streamed, reply: finish.reply)
         _ = finish.wait()
         XCTAssertEqual(headReply.wait()?.errorCode, "BODY_NOT_REPLAYABLE")
     }
@@ -339,6 +360,207 @@ final class TransportTests: XCTestCase {
                        ["1", "2"])
     }
 
+    // MARK: - Sessions: (token, id) keys, root and background attach
+
+    func testSameIdUnderTwoTokensStaysSeparate() throws {
+        server = try echoServer()
+        engine.attach(sessionToken: "background", root: false)
+        let port = server!.port
+        _ = start("http://127.0.0.1:\(port)/for-root", token: "test", id: 1)
+        _ = start("http://127.0.0.1:\(port)/for-background", token: "background", id: 1)
+
+        XCTAssertEqual(head(1, token: "background")?.isSuccess, true)
+        XCTAssertEqual(read(1, token: "background")?.value as? Data, Data("for-background".utf8))
+        let cancel = call(engine.cancel, token: "background", id: 1)
+        XCTAssertEqual(cancel.wait()?.isSuccess, true)
+        XCTAssertEqual(read(1, token: "background")?.errorCode, "INVALID_ARGUMENTS", "gone")
+
+        XCTAssertEqual(head(1)?.isSuccess, true)
+        XCTAssertEqual(read(1)?.value as? Data, Data("for-root".utf8), "the root request is its own")
+    }
+
+    func testCallsForAnotherSessionsIdNeverTouchIt() throws {
+        server = try echoServer(delay: 1)
+        engine.attach(sessionToken: "background", root: false)
+        let id = start("http://127.0.0.1:\(server!.port)/root-only", id: 7)
+        let rootHead = PendingReply()
+        engine.head(token: "test", requestId: id, reply: rootHead.reply)
+
+        XCTAssertEqual(head(7, token: "background")?.errorCode, "INVALID_ARGUMENTS")
+        XCTAssertEqual(read(7, token: "background")?.errorCode, "INVALID_ARGUMENTS")
+        XCTAssertEqual(call({ self.engine.write(token: $0, requestId: $1, chunk: Data([1]), reply: $2) },
+                            token: "background", id: 7).wait()?.errorCode, "INVALID_ARGUMENTS")
+        XCTAssertEqual(call(engine.finish, token: "background", id: 7).wait()?.errorCode, "INVALID_ARGUMENTS")
+        XCTAssertEqual(call(engine.cancel, token: "background", id: 7).wait()?.isSuccess, true,
+                       "cancel stays idempotent")
+        XCTAssertEqual(head(7, token: "unknown")?.errorCode, "INVALID_ARGUMENTS")
+
+        XCTAssertNotNil(engine.request(token: "test", 7), "the root request is untouched")
+        XCTAssertEqual((rootHead.wait()?.value as? [String: Any])?["status"] as? Int, 200)
+    }
+
+    func testNonRootAttachDoesNotCancel() throws {
+        server = try echoServer(delay: 1)
+        let id = start("http://127.0.0.1:\(server!.port)/slow")
+        let rootHead = PendingReply()
+        engine.head(token: "test", requestId: id, reply: rootHead.reply)
+
+        engine.attach(sessionToken: "background", root: false)
+
+        XCTAssertNil(rootHead.wait(0.3), "not cancelled")
+        XCTAssertEqual((rootHead.wait()?.value as? [String: Any])?["status"] as? Int, 200)
+    }
+
+    func testRootAttachCancelsStaleTokens() throws {
+        server = try echoServer(delay: 5)
+        engine.attach(sessionToken: "background", root: false)
+        let port = server!.port
+        _ = start("http://127.0.0.1:\(port)/a", id: 1)
+        _ = start("http://127.0.0.1:\(port)/b", token: "background", id: 1)
+        let rootHead = PendingReply()
+        engine.head(token: "test", requestId: 1, reply: rootHead.reply)
+        let backgroundHead = PendingReply()
+        engine.head(token: "background", requestId: 1, reply: backgroundHead.reply)
+
+        // Hot restart: the new root isolate attaches with another token.
+        engine.attach(sessionToken: "after-restart", root: true)
+
+        XCTAssertEqual(rootHead.wait()?.errorCode, "CANCELLED")
+        XCTAssertEqual(backgroundHead.wait()?.errorCode, "CANCELLED")
+        XCTAssertNil(engine.request(token: "test", 1))
+        XCTAssertNil(engine.request(token: "background", 1))
+        // A stale session cannot start again.
+        let late = PendingReply()
+        engine.start(TransportStartParams(
+            sessionToken: "test", requestId: 2, instanceId: nil, method: "GET",
+            url: URL(string: "http://127.0.0.1:\(port)/late")!, headers: [], body: nil,
+            streamedBody: false, followRedirects: true, maxRedirects: 5), reply: late.reply)
+        XCTAssertEqual(late.wait()?.errorCode, "INVALID_ARGUMENTS")
+    }
+
+    func testFirstRootAttachKeepsBackgroundSessionsOfTheSameRun() throws {
+        engine.detach()
+        engine = TransportEngine(provider: provider, verdicts: HandshakeVerdicts())
+        server = try echoServer(delay: 1)
+        // A background isolate makes the first request of the run.
+        engine.attach(sessionToken: "background", root: false)
+        let id = start("http://127.0.0.1:\(server!.port)/bg", token: "background")
+        let backgroundHead = PendingReply()
+        engine.head(token: "background", requestId: id, reply: backgroundHead.reply)
+
+        engine.attach(sessionToken: "test", root: true)
+
+        XCTAssertNil(backgroundHead.wait(0.3), "not cancelled")
+        XCTAssertEqual((backgroundHead.wait()?.value as? [String: Any])?["status"] as? Int, 200)
+    }
+
+    func testStartAfterDetachAddsNoEntry() throws {
+        server = try echoServer()
+        engine.detach()
+        let pending = PendingReply()
+        engine.start(TransportStartParams(
+            sessionToken: "test", requestId: 1, instanceId: nil, method: "GET",
+            url: URL(string: "http://127.0.0.1:\(server!.port)/late")!, headers: [], body: nil,
+            streamedBody: false, followRedirects: true, maxRedirects: 5), reply: pending.reply)
+        XCTAssertEqual(pending.wait()?.errorCode, "CANCELLED")
+        XCTAssertNil(engine.request(token: "test", 1))
+    }
+
+    // MARK: - Streamed body: no polling, prompt cancel
+
+    /// A request whose task never runs: nothing reads its body stream, so a
+    /// write stalls once the 256 KiB bound pair is full.
+    private func stalledUpload() -> (TransportRequest, PendingReply) {
+        let request = TransportRequest(
+            params: TransportStartParams(
+                sessionToken: "test", requestId: 1, instanceId: nil, method: "POST",
+                url: URL(string: "http://127.0.0.1:9/never")!, headers: [], body: nil,
+                streamedBody: true, followRedirects: true, maxRedirects: 5),
+            instanceId: "default", verdicts: HandshakeVerdicts())
+        let chunk = Data(repeating: 0x62, count: 65536)
+        for index in 0..<64 {
+            let pending = PendingReply()
+            request.write(chunk, pending.reply)
+            if pending.wait(0.5) == nil {
+                XCTAssertGreaterThanOrEqual(index, 1, "some bytes are accepted first")
+                return (request, pending)
+            }
+        }
+        XCTFail("no write stalled")
+        return (request, PendingReply())
+    }
+
+    func testStalledWriteDoesNotOccupyTheWriter() {
+        let (request, stalled) = stalledUpload()
+        // With a polling writer the body queue stays busy until the write ends.
+        XCTAssertTrue(request.writerResponds(within: 0.2), "the writer is free while a write waits")
+        request.cancel()
+        XCTAssertEqual(stalled.wait(1)?.errorCode, "CANCELLED")
+    }
+
+    func testCancelReleasesAStalledWritePromptly() {
+        let (request, stalled) = stalledUpload()
+        let started = Date()
+        request.cancel()
+        XCTAssertEqual(stalled.wait(1)?.errorCode, "CANCELLED")
+        XCTAssertLessThan(Date().timeIntervalSince(started), 0.5)
+    }
+
+    // MARK: - Instances
+
+    func testDefaultIsNeverANamedInstance() throws {
+        let sessions = PinnedSessions()
+        // Native: TrustPin.instance(id: "default") throws invalidProjectConfig;
+        // the transport neither falls back to TrustPin.default nor shares
+        // its session.
+        XCTAssertThrowsError(try sessions.route(instanceId: "default")) { error in
+            guard case .invalidProjectConfig? = error as? TrustPinErrors else {
+                return XCTFail("expected invalidProjectConfig, got \(error)")
+            }
+        }
+        XCTAssertThrowsError(try sessions.route(instanceId: "bad id"))
+        let shared = try sessions.route(instanceId: nil)
+        XCTAssertEqual(shared.verdictInstanceId, "default", "the SDK reports the default instance so")
+        XCTAssertTrue(try sessions.route(instanceId: "").session === shared.session)
+        let named = try sessions.route(instanceId: "payments")
+        XCTAssertEqual(named.verdictInstanceId, "payments")
+        XCTAssertFalse(named.session === shared.session)
+
+        let engine = TransportEngine(provider: sessions, verdicts: HandshakeVerdicts())
+        engine.attach(sessionToken: "t", root: true)
+        let pending = PendingReply()
+        engine.start(TransportStartParams(
+            sessionToken: "t", requestId: 1, instanceId: "default", method: "GET",
+            url: URL(string: "https://example.com/")!, headers: [], body: nil,
+            streamedBody: false, followRedirects: true, maxRedirects: 5), reply: pending.reply)
+        XCTAssertEqual(pending.wait()?.errorCode, "INVALID_PROJECT_CONFIG")
+        XCTAssertNil(engine.request(token: "t", 1))
+    }
+
+    // MARK: - Reason phrase (AM-243)
+
+    func testReasonPhraseIsTheStandardOne() {
+        XCTAssertEqual(TransportReasonPhrase.standard(for: 200), "OK")
+        XCTAssertEqual(TransportReasonPhrase.standard(for: 201), "Created")
+        XCTAssertEqual(TransportReasonPhrase.standard(for: 404), "Not Found")
+        XCTAssertEqual(TransportReasonPhrase.standard(for: 413), "Content Too Large")
+        XCTAssertEqual(TransportReasonPhrase.standard(for: 422), "Unprocessable Content")
+        XCTAssertEqual(TransportReasonPhrase.standard(for: 505), "HTTP Version Not Supported")
+        XCTAssertEqual(TransportReasonPhrase.standard(for: 306), "", "unused in RFC 9110")
+        XCTAssertEqual(TransportReasonPhrase.standard(for: 418), "", "unused in RFC 9110")
+        XCTAssertEqual(TransportReasonPhrase.standard(for: 299), "", "unknown")
+        XCTAssertEqual(TransportReasonPhrase.standard(for: 429), "", "not in RFC 9110")
+    }
+
+    func testHeadCarriesTheStandardPhrase() throws {
+        server = try LoopbackServer { conn in
+            _ = conn.readHead()
+            conn.write("HTTP/1.1 201 Made It\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        }
+        let id = start("http://127.0.0.1:\(server!.port)/created")
+        XCTAssertEqual((head(id)?.value as? [String: Any])?["reason"] as? String, "Created")
+    }
+
     // MARK: - Cancel
 
     func testCancelIsIdempotent() throws {
@@ -350,19 +572,19 @@ final class TransportTests: XCTestCase {
         }
         let id = start("http://127.0.0.1:\(server!.port)/hold")
         let pendingHead = PendingReply()
-        engine.head(requestId: id, reply: pendingHead.reply)
+        engine.head(token: "test", requestId: id, reply: pendingHead.reply)
         XCTAssertNil(pendingHead.wait(0.5), "no head yet")
 
         let first = PendingReply()
-        engine.cancel(requestId: id, reply: first.reply)
+        engine.cancel(token: "test", requestId: id, reply: first.reply)
         XCTAssertEqual(first.wait()?.isSuccess, true)
         let second = PendingReply()
-        engine.cancel(requestId: id, reply: second.reply)
+        engine.cancel(token: "test", requestId: id, reply: second.reply)
         XCTAssertEqual(second.wait()?.isSuccess, true, "a second cancel is a no-op")
 
         XCTAssertEqual(pendingHead.wait()?.errorCode, "CANCELLED", "the pending head fails")
-        XCTAssertEqual(read(id)?.errorCode, "CANCELLED", "the request is gone")
-        XCTAssertNil(engine.request(id))
+        XCTAssertEqual(read(id)?.errorCode, "INVALID_ARGUMENTS", "the request is gone")
+        XCTAssertNil(engine.request(token: "test", id))
         XCTAssertEqual(closed.wait(timeout: .now() + 10), .success, "the connection is closed")
     }
 }

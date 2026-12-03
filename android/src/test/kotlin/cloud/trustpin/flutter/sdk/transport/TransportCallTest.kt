@@ -89,7 +89,7 @@ internal class TransportCallTest {
         val server = https()
         server.enqueue(MockResponse().setBody("hello"))
         var done = 0
-        val call = TransportCall(1, clients.client(null, true), request(server.url("/").toString())) { done++ }
+        val call = TransportCall(1, clients.client(null, true), request(server.url("/").toString()), testExecutor) { done++ }
         call.start()
 
         assertEquals(200, headOf(call)["status"])
@@ -120,7 +120,7 @@ internal class TransportCallTest {
                 .throttleBody(1024, 5, java.util.concurrent.TimeUnit.SECONDS),
         )
         var done = 0
-        val call = TransportCall(1, clients.client(null, true), request(server.url("/big").toString())) { done++ }
+        val call = TransportCall(1, clients.client(null, true), request(server.url("/big").toString()), testExecutor) { done++ }
         call.start()
         headOf(call)
 

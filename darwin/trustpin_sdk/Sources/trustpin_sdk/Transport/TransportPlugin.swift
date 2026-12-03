@@ -19,6 +19,7 @@ enum TransportMethod {
 
 enum TransportArg {
     static let sessionToken = "sessionToken"
+    static let root = "root"
     static let requestId = "requestId"
     static let instanceId = "instanceId"
     static let method = "method"
@@ -32,56 +33,122 @@ enum TransportArg {
     static let max = "max"
 }
 
-/// One engine's request table (plan 1.2, "Protocol"). Requests are keyed by
-/// the `requestId` Dart allocates. A request leaves the table when it
-/// delivered its end of body or an error through `head` or `read`, or was
-/// cancelled. A call for a request that is not in the table fails with
-/// `CANCELLED` (`cancel` succeeds: it is idempotent).
+/// A request's key: the Dart session (one per isolate) and the id that
+/// session allocated. Two isolates on one engine never share a key.
+struct TransportKey: Hashable, Sendable {
+    let token: String
+    let id: Int
+}
+
+/// One engine's request table (plan 1.2, "Protocol"), keyed by
+/// (session token, request id).
+///
+/// - A call whose key is not in the table fails with `INVALID_ARGUMENTS` and
+///   touches nothing; `cancel` succeeds (idempotent).
+/// - A request leaves the table when it delivered its end of body or an
+///   error through `head` or `read`, or was cancelled.
+/// - `attach` registers a session. A background isolate's attach cancels
+///   nothing. A root isolate's attach with a new token is a hot restart: the
+///   requests of every session of the previous run (its root and the
+///   background sessions attached while it was root) are cancelled, and those
+///   tokens can start nothing more. Background sessions attached before the
+///   first root attach belong to the new run. Limit (debug only): a
+///   background isolate attaching after a hot restart but before the new
+///   root isolate's first request counts as the previous run's.
+/// - After `detach` the table is closed: a late `start` is answered
+///   `CANCELLED` and adds nothing.
 ///
 /// `@unchecked Sendable`: the table is guarded by `lock`.
 final class TransportEngine: @unchecked Sendable {
 
+    /// A session and the root token of its run (nil: no root attached yet).
+    private struct Session {
+        var run: String?
+    }
+
     private let provider: any TransportSessionProvider
     private let verdicts: HandshakeVerdicts
     private let lock = NSLock()
-    private var sessionToken: String?
-    private var requests: [Int: TransportRequest] = [:]
+    private var sessions: [String: Session] = [:]
+    private var rootToken: String?
+    private var closed = false
+    private var requests: [TransportKey: TransportRequest] = [:]
 
     init(provider: any TransportSessionProvider, verdicts: HandshakeVerdicts = .shared) {
         self.provider = provider
         self.verdicts = verdicts
     }
 
-    /// A Dart isolate (re)attached: requests of any other session, left by a
-    /// hot restart, are cancelled.
-    func attach(sessionToken token: String) {
+    /// A Dart isolate attached. Only a root attach with a new token (a hot
+    /// restart) cancels anything: the previous run's requests.
+    func attach(sessionToken token: String, root: Bool) {
         lock.lock()
-        sessionToken = token
-        let stale = requests.values.filter { $0.sessionToken != token }
-        for request in stale { requests[request.requestId] = nil }
+        guard !closed else {
+            lock.unlock()
+            return
+        }
+        guard root else {
+            if sessions[token] == nil { sessions[token] = Session(run: rootToken) }
+            lock.unlock()
+            return
+        }
+        guard token != rootToken else {
+            lock.unlock()
+            return
+        }
+        let previous = rootToken
+        rootToken = token
+        for (key, session) in sessions where session.run == nil {
+            sessions[key] = Session(run: token)
+        }
+        sessions[token] = Session(run: token)
+        var stale: [TransportRequest] = []
+        if let previous {
+            let staleTokens = Set(sessions.filter { $0.value.run == previous }.map(\.key))
+            for staleToken in staleTokens { sessions[staleToken] = nil }
+            for (key, request) in requests where staleTokens.contains(key.token) {
+                requests[key] = nil
+                stale.append(request)
+            }
+        }
         lock.unlock()
         for request in stale { request.cancel() }
     }
 
-    /// The engine went away: every request is cancelled.
+    /// The engine went away: the table closes and every request is cancelled.
     func detach() {
         lock.lock()
+        closed = true
+        sessions = [:]
         let all = Array(requests.values)
         requests = [:]
         lock.unlock()
         for request in all { request.cancel() }
     }
 
-    func request(_ id: Int) -> TransportRequest? {
+    func request(token: String, _ id: Int) -> TransportRequest? {
         lock.lock()
         defer { lock.unlock() }
-        return requests[id]
+        return requests[TransportKey(token: token, id: id)]
     }
 
     private func remove(_ request: TransportRequest) {
+        let key = TransportKey(token: request.sessionToken, id: request.requestId)
         lock.lock()
-        if requests[request.requestId] === request { requests[request.requestId] = nil }
+        if requests[key] === request { requests[key] = nil }
         lock.unlock()
+    }
+
+    /// Why `key` cannot start now, or nil. Call with `lock` held.
+    private func admissionLocked(_ key: TransportKey) -> TransportError? {
+        if closed { return TransportError(code: ErrorCode.cancelled, message: "The engine is detached") }
+        if sessions[key.token] == nil {
+            return TransportError(code: ErrorCode.invalidArguments, message: "The session is not attached")
+        }
+        if requests[key] != nil {
+            return TransportError(code: ErrorCode.invalidArguments, message: "requestId in use")
+        }
+        return nil
     }
 
     func start(_ params: TransportStartParams, reply: @escaping TransportReply) {
@@ -105,19 +172,20 @@ final class TransportEngine: @unchecked Sendable {
             return
         }
 
-        lock.lock()
-        guard requests[params.requestId] == nil else {
-            lock.unlock()
-            reply(.failure(TransportError(code: ErrorCode.invalidArguments, message: "requestId in use")))
-            return
-        }
-        let request = TransportRequest(params: params, sessionToken: sessionToken,
+        let key = TransportKey(token: params.sessionToken, id: params.requestId)
+        let request = TransportRequest(params: params,
                                        instanceId: route.verdictInstanceId, verdicts: verdicts)
         request.onTerminal = { [weak self, weak request] in
             guard let self, let request else { return }
             self.remove(request)
         }
-        requests[params.requestId] = request
+        lock.lock()
+        if let refusal = admissionLocked(key) {
+            lock.unlock()
+            reply(.failure(refusal))
+            return
+        }
+        requests[key] = request
         lock.unlock()
 
         var urlRequest = URLRequest(url: params.url)
@@ -154,38 +222,39 @@ final class TransportEngine: @unchecked Sendable {
         }
     }
 
-    private func withRequest(_ id: Int, _ reply: @escaping TransportReply,
+    private func withRequest(_ token: String, _ id: Int, _ reply: @escaping TransportReply,
                              _ body: (TransportRequest) -> Void) {
-        guard let request = request(id) else {
-            reply(.failure(.cancelled))
+        guard let request = request(token: token, id) else {
+            reply(.failure(TransportError(code: ErrorCode.invalidArguments,
+                                          message: "No such request in this session")))
             return
         }
         body(request)
     }
 
-    func write(requestId: Int, chunk: Data, reply: @escaping TransportReply) {
+    func write(token: String, requestId: Int, chunk: Data, reply: @escaping TransportReply) {
         guard chunk.count <= TransportLimits.chunkMax else {
             reply(.failure(TransportError(code: ErrorCode.invalidArguments, message: "chunk too large")))
             return
         }
-        withRequest(requestId, reply) { $0.write(chunk, reply) }
+        withRequest(token, requestId, reply) { $0.write(chunk, reply) }
     }
 
-    func finish(requestId: Int, reply: @escaping TransportReply) {
-        withRequest(requestId, reply) { $0.finishBody(reply) }
+    func finish(token: String, requestId: Int, reply: @escaping TransportReply) {
+        withRequest(token, requestId, reply) { $0.finishBody(reply) }
     }
 
-    func head(requestId: Int, reply: @escaping TransportReply) {
-        withRequest(requestId, reply) { $0.requestHead(reply) }
+    func head(token: String, requestId: Int, reply: @escaping TransportReply) {
+        withRequest(token, requestId, reply) { $0.requestHead(reply) }
     }
 
-    func read(requestId: Int, max: Int, reply: @escaping TransportReply) {
-        withRequest(requestId, reply) { $0.read(max: max, reply) }
+    func read(token: String, requestId: Int, max: Int, reply: @escaping TransportReply) {
+        withRequest(token, requestId, reply) { $0.read(max: max, reply) }
     }
 
-    func cancel(requestId: Int, reply: @escaping TransportReply) {
+    func cancel(token: String, requestId: Int, reply: @escaping TransportReply) {
         lock.lock()
-        let request = requests.removeValue(forKey: requestId)
+        let request = requests.removeValue(forKey: TransportKey(token: token, id: requestId))
         lock.unlock()
         request?.cancel()
         reply(.null)
@@ -247,12 +316,16 @@ final class TransportPlugin: NSObject, @unchecked Sendable {
             reply(.failure(TransportError(code: ErrorCode.invalidArguments, message: "Arguments must be a map")))
             return
         }
+        guard let token = args[TransportArg.sessionToken] as? String else {
+            reply(.failure(TransportError(code: ErrorCode.invalidArguments, message: "Missing sessionToken")))
+            return
+        }
         if call.method == TransportMethod.attach {
-            guard let token = args[TransportArg.sessionToken] as? String else {
-                reply(.failure(TransportError(code: ErrorCode.invalidArguments, message: "Missing sessionToken")))
+            guard let root = args[TransportArg.root] as? Bool else {
+                reply(.failure(TransportError(code: ErrorCode.invalidArguments, message: "Missing root")))
                 return
             }
-            engine.attach(sessionToken: token)
+            engine.attach(sessionToken: token, root: root)
             reply(.null)
             return
         }
@@ -262,7 +335,7 @@ final class TransportPlugin: NSObject, @unchecked Sendable {
         }
         switch call.method {
         case TransportMethod.start:
-            guard let params = Self.startParams(requestId: requestId, args) else {
+            guard let params = Self.startParams(sessionToken: token, requestId: requestId, args) else {
                 reply(.failure(TransportError(code: ErrorCode.invalidArguments, message: "Invalid start arguments")))
                 return
             }
@@ -272,22 +345,23 @@ final class TransportPlugin: NSObject, @unchecked Sendable {
                 reply(.failure(TransportError(code: ErrorCode.invalidArguments, message: "Missing chunk")))
                 return
             }
-            engine.write(requestId: requestId, chunk: chunk, reply: reply)
+            engine.write(token: token, requestId: requestId, chunk: chunk, reply: reply)
         case TransportMethod.finish:
-            engine.finish(requestId: requestId, reply: reply)
+            engine.finish(token: token, requestId: requestId, reply: reply)
         case TransportMethod.head:
-            engine.head(requestId: requestId, reply: reply)
+            engine.head(token: token, requestId: requestId, reply: reply)
         case TransportMethod.read:
             let max = (args[TransportArg.max] as? NSNumber)?.intValue ?? TransportLimits.readMax
-            engine.read(requestId: requestId, max: max, reply: reply)
+            engine.read(token: token, requestId: requestId, max: max, reply: reply)
         case TransportMethod.cancel:
-            engine.cancel(requestId: requestId, reply: reply)
+            engine.cancel(token: token, requestId: requestId, reply: reply)
         default:
             box.deliver(FlutterMethodNotImplemented)
         }
     }
 
-    private static func startParams(requestId: Int, _ args: [String: Any]) -> TransportStartParams? {
+    private static func startParams(sessionToken: String, requestId: Int,
+                                    _ args: [String: Any]) -> TransportStartParams? {
         guard let method = args[TransportArg.method] as? String, !method.isEmpty,
               let rawURL = args[TransportArg.url] as? String,
               let url = URL(string: rawURL) else { return nil }
@@ -301,6 +375,7 @@ final class TransportPlugin: NSObject, @unchecked Sendable {
         if let body, body.count > TransportLimits.inlineBodyMax { return nil }
         let instanceId = args[TransportArg.instanceId] as? String
         return TransportStartParams(
+            sessionToken: sessionToken,
             requestId: requestId,
             instanceId: (instanceId?.isEmpty ?? true) ? nil : instanceId,
             method: method,
