@@ -1,0 +1,8 @@
+# Fixture: the tag does not exist (ls-remote prints nothing, the API answers 404).
+name: missing-tag
+on: push
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: example/missing@1111111111111111111111111111111111111111 # v9.9.9

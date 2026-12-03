@@ -1,0 +1,43 @@
+name: Verify action pins
+
+# Owner ruling AM-227: once a week, and on manual dispatch, every pinned
+# action SHA of the workflows must still be the commit of its tag on the
+# action's official repository (git ls-remote and the GitHub REST API must
+# both agree). A moved or deleted tag fails the run (GitHub notifies the
+# maintainers) and, through the same check in deploy-docs.yml, blocks the next
+# docs deploy until it is re-pinned.
+#
+# GitHub runs `schedule` and `workflow_dispatch` only from the default branch
+# (`main`), so this checks main's pins and starts once this file is on main.
+# Pull requests never run the online lookup.
+
+on:
+  schedule:
+    # Mondays, 06:17 UTC.
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    # bash, git, curl, jq and ruby only; no Flutter needed.
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # The lookups are anonymous: no job token left in the git config.
+          persist-credentials: false
+
+      - name: Self-test the action pin verification
+        # Stubbed lookups, no network: the checker must fail on a moved,
+        # missing or unreachable tag before its online result is trusted.
+        run: scripts/test-verify-action-pins.sh
+
+      - name: Verify action pins
+        env:
+          # Optional; raises the REST API rate limit. Sent in a header file.
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci/verify-action-pins.sh

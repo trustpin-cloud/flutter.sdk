@@ -1,0 +1,20 @@
+# Fixture: `uses` keys the line parser does not read as `uses:` / `- uses:`
+# (lines 10-15, 18, 19); each fails with file and line rather than escape the check.
+name: unread-key
+on: push
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: x
+      - {name: flow, uses: example/lightweight@v1.0.0}
+      - "uses": example/lightweight@v1.0.0
+      - uses : example/lightweight@v1.0.0
+      - !!map {uses: example/lightweight@v1.0.0}
+      - &anchor uses: example/lightweight@v1.0.0
+      - ? uses
+        : example/lightweight@v1.0.0
+      - name: quoted key in a block mapping
+        'uses': example/lightweight@v1.0.0
+      - !!str uses: example/lightweight@v1.0.0
+      # - {uses: a comment is not a key}
