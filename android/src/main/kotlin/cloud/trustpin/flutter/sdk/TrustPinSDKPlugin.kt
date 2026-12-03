@@ -1,6 +1,7 @@
 package cloud.trustpin.flutter.sdk
 
 import android.content.Context
+import cloud.trustpin.flutter.sdk.transport.TransportPlugin
 import cloud.trustpin.kotlin.sdk.TrustPin
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.plugin.common.EventChannel
@@ -29,6 +30,7 @@ class TrustPinSDKPlugin : FlutterPlugin, MethodCallHandler {
     private lateinit var validationEventsChannel: EventChannel
     private lateinit var logEventsChannel: EventChannel
     private var validationEvents: PluginValidationHub.StreamHandler? = null
+    private var transport: TransportPlugin? = null
 
     internal val coroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -63,6 +65,10 @@ class TrustPinSDKPlugin : FlutterPlugin, MethodCallHandler {
 
         logEventsChannel = EventChannel(messenger, LOG_EVENTS_CHANNEL_NAME)
         logEventsChannel.setStreamHandler(LogEventsStreamHandler())
+
+        // The native HTTP transport: this engine's request table over the
+        // process-wide pinned clients.
+        transport = TransportPlugin().also { it.register(messenger) }
     }
 
     override fun onMethodCall(call: MethodCall, result: Result) {
@@ -83,6 +89,10 @@ class TrustPinSDKPlugin : FlutterPlugin, MethodCallHandler {
         channel.setMethodCallHandler(null)
         validationEventsChannel.setStreamHandler(null)
         logEventsChannel.setStreamHandler(null)
+        // This engine's transport requests are cancelled; the pinned clients
+        // stay for the other engines and the life of the process.
+        transport?.unregister()
+        transport = null
         // The engine goes away without a Dart-side cancel: drop its sink
         // and its share of the hub (the hub removes the SDK listener after
         // the last engine), and the global log sink it fed.

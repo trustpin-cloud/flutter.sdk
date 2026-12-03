@@ -18,8 +18,13 @@ public final class TrustPinSDKPlugin: NSObject, FlutterPlugin {
     /// This engine's validation event channel handler; closed on detach.
     private let validationEvents: PluginValidationHub.StreamHandler
 
-    private init(validationEvents: PluginValidationHub.StreamHandler) {
+    /// This engine's native HTTP transport channel; its requests are
+    /// cancelled on detach.
+    private let transport: TransportPlugin
+
+    private init(validationEvents: PluginValidationHub.StreamHandler, transport: TransportPlugin) {
         self.validationEvents = validationEvents
+        self.transport = transport
         super.init()
     }
 
@@ -57,7 +62,11 @@ public final class TrustPinSDKPlugin: NSObject, FlutterPlugin {
         let hub = PluginValidationHub.shared
         hub.attach()
         let validationEvents = hub.makeStreamHandler()
-        let plugin = TrustPinSDKPlugin(validationEvents: validationEvents)
+        // The transport's handshake-reason correlation (plan 1.2) is a
+        // consumer of the hub for as long as the process runs.
+        hub.add(HandshakeVerdicts.shared)
+        let transport = TransportPlugin.register(with: registrar)
+        let plugin = TrustPinSDKPlugin(validationEvents: validationEvents, transport: transport)
         registrar.addMethodCallDelegate(plugin, channel: channel)
         #if os(iOS)
         // Published so that iOS calls `detachFromEngine(for:)`. macOS has no
@@ -92,6 +101,7 @@ public final class TrustPinSDKPlugin: NSObject, FlutterPlugin {
     /// engine).
     public func detachFromEngine(for registrar: FlutterPluginRegistrar) {
         validationEvents.close()
+        transport.detach()
         PluginValidationHub.shared.detach()
     }
     #endif

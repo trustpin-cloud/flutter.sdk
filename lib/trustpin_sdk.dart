@@ -1,3 +1,4 @@
+import 'src/instance_ids.dart';
 import 'trustpin_configuration.dart';
 import 'trustpin_exception.dart';
 import 'trustpin_log_event.dart';
@@ -7,8 +8,8 @@ import 'trustpin_sdk_platform_interface.dart';
 import 'trustpin_validation_event.dart';
 import 'trustpin_verification_outcome.dart';
 
-export 'http_interceptors/dio_interceptor.dart';
-export 'http_interceptors/http_client_interceptor.dart';
+export 'http/trustpin_dio_adapter.dart';
+export 'http/trustpin_http_client.dart';
 export 'trustpin_configuration.dart';
 export 'trustpin_exception.dart';
 export 'trustpin_log_event.dart';
@@ -217,7 +218,9 @@ class TrustPin {
   final String? _instanceId;
 
   /// Private named constructor.
-  TrustPin._(this._instanceId);
+  TrustPin._(this._instanceId) {
+    registerInstanceId(this, _instanceId);
+  }
 
   /// Initializes this instance with the given [configuration]. Must be
   /// called before [validateConnection].
@@ -512,7 +515,7 @@ class TrustPin {
   static const String _attestationHeaderName = 'TrustPin-Attestation';
 
   /// The attestation headers to add to a request for [url], for HTTP clients
-  /// other than [TrustPinHttpClient] and [TrustPinDioInterceptor], which add
+  /// other than [TrustPinHttpClient] and [TrustPinDioAdapter], which add
   /// them automatically.
   ///
   /// The headers come from the app attestation provider registered on this

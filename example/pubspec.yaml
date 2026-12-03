@@ -30,6 +30,12 @@ dev_dependencies:
     sdk: flutter
   integration_test:
     sdk: flutter
+  # The package:http conformance suite (not published on pub.dev), pinned.
+  http_client_conformance_tests:
+    git:
+      url: https://github.com/dart-lang/http
+      ref: a4d1d41a07be04f29799e8f81b8188f8925ab160
+      path: pkgs/http_client_conformance_tests
   flutter_lints: ^5.0.0
   flutter_launcher_icons: ^0.13.1
 
