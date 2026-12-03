@@ -267,10 +267,10 @@ run_tests() {
     )
 
     # Run sample app tests if they exist
-    if [[ -d "sample_app/test" && -n "$(ls -A sample_app/test 2>/dev/null)" ]]; then
+    if [[ -d "example/test" && -n "$(ls -A example/test 2>/dev/null)" ]]; then
         log_info "Running sample app tests..."
         (
-            cd sample_app
+            cd example
             if flutter test; then
                 log_success "Sample app tests passed"
             else

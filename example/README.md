@@ -47,7 +47,7 @@ tabs as the native SDKs' sample apps.
 1. Create the configuration files (below).
 2. Install dependencies and run:
    ```bash
-   cd sample_app
+   cd example
    flutter pub get
    flutter run
    ```

@@ -48,15 +48,28 @@ coverage/
 !test_integration.sh
 
 # Example and sample app specifics - allow Podfile.lock to be committed
-**/sample_app/ios/Podfile.lock
+**/example/ios/Podfile.lock
 
 .claude
 
 # Sample app TrustPin credentials — kept out of the repo.
 # Each path has a committed `.example` template alongside it; copy the template
 # to the real filename and fill in values from https://app.trustpin.cloud.
-sample_app/trustpin.json
-sample_app/ios/Runner/TrustPin-Info.plist
-sample_app/macos/Runner/TrustPin-Info.plist
-sample_app/android/app/src/main/assets/trustpin.json
-sample_app/assets/api-test.json
+example/trustpin.json
+example/ios/Runner/TrustPin-Info.plist
+example/macos/Runner/TrustPin-Info.plist
+example/android/app/src/main/assets/trustpin.json
+example/assets/api-test.json
+
+# Credentials and signing material that must never be committed (also in .pubignore)
+/example/**/TrustPin*.plist
+!/example/**/TrustPin*.plist.example
+/example/**/trustpin*.json
+!/example/**/trustpin*.json.example
+/example/assets/api-test*.json
+!/example/assets/api-test*.json.example
+**/google-services.json
+**/GoogleService-Info.plist
+*.p8
+*.pem
+*.provisionprofile

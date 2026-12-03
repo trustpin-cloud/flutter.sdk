@@ -843,21 +843,21 @@ await TrustPin.shared.setLogLevel(TrustPinLogLevel.none);
 </tbody>
 </table>
 <h2 id="example-app">Example App</h2>
-<p>The <code>sample_app/</code> directory contains a complete example application, with the
+<p>The <code>example/</code> directory contains a complete example application, with the
 same two tabs as the native SDKs' samples:</p>
 <ul>
 <li><strong>Pinning:</strong> setup inline or from the native bundle file, connection testing
 with <code>TrustPinHttpClient</code>, certificate fetching, validation events and logs.</li>
 <li><strong>Attestation:</strong> <code>trustpin_attest</code> setup, a protected call to a sample API
 with a token bound to the <code>Authorization</code> header, a sensitive call with an
-assertion, sign-out, reset, the attestation state, events and logs. See <a href="sample_app/README.md">sample_app/README.md</a>.</li>
+assertion, sign-out, reset, the attestation state, events and logs. See <a href="example/README.md">example/README.md</a>.</li>
 </ul>
 <p>Run the example:</p>
 <pre class="language-bash"><code class="language-bash"># The sample app uses Swift Package Manager (not CocoaPods) on iOS/macOS.
 # Enable Flutter's SPM integration once per machine:
 flutter config --enable-swift-package-manager
 
-cd sample_app
+cd example
 flutter run
 </code></pre>
 <hr>

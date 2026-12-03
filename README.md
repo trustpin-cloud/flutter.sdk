@@ -670,14 +670,14 @@ try {
 
 ## Example App
 
-The `sample_app/` directory contains a complete example application, with the
+The `example/` directory contains a complete example application, with the
 same two tabs as the native SDKs' samples:
 - **Pinning:** setup inline or from the native bundle file, a test request
   through `TrustPinHttpClient` (its host checked first, the request itself not
   pinned), validation events and logs.
 - **Attestation:** `trustpin_attest` setup, a protected call to a sample API
   with a token bound to the `Authorization` header, a sensitive call with an
-  assertion, sign-out, reset, the attestation state, events and logs. See [sample_app/README.md](sample_app/README.md).
+  assertion, sign-out, reset, the attestation state, events and logs. See [example/README.md](example/README.md).
 
 Run the example:
 
@@ -686,7 +686,7 @@ Run the example:
 # Enable Flutter's SPM integration once per machine:
 flutter config --enable-swift-package-manager
 
-cd sample_app
+cd example
 flutter run
 ```
 

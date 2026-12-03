@@ -305,7 +305,7 @@ TrustPinAttest.shared.events.listen((event) {
 
 ## Example
 
-The [sample app](https://github.com/trustpin-cloud/flutter.sdk/tree/main/sample_app)
+The [sample app](https://github.com/trustpin-cloud/flutter.sdk/tree/main/example)
 has an **Attestation** tab: setup, a protected call with a token bound to the
 `Authorization` header, a sensitive call with an assertion, sign-out and
 reset, with the SDK's events in the tab's log.

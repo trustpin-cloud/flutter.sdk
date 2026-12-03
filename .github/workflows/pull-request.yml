@@ -79,8 +79,8 @@ jobs:
           dart analyze --fatal-infos
           flutter test
 
-      - name: sample_app
-        working-directory: sample_app
+      - name: example
+        working-directory: example
         run: |
           flutter pub get
           dart analyze
@@ -105,17 +105,17 @@ jobs:
           channel: stable
 
       - name: Sample configuration from the templates
-        working-directory: sample_app
+        working-directory: example
         run: |
           cp android/app/src/main/assets/trustpin.json.example android/app/src/main/assets/trustpin.json
           cp assets/api-test.json.example assets/api-test.json
 
       - name: Build the sample app
-        working-directory: sample_app
+        working-directory: example
         run: flutter build apk --debug
 
       - name: Plugin unit tests (Kotlin)
-        working-directory: sample_app/android
+        working-directory: example/android
         run: ./gradlew :trustpin_sdk:testDebugUnitTest :trustpin_attest:testDebugUnitTest
 
   apple:
@@ -132,21 +132,21 @@ jobs:
           channel: stable
 
       - name: Sample configuration from the templates
-        working-directory: sample_app
+        working-directory: example
         run: |
           cp ios/Runner/TrustPin-Info.plist.example ios/Runner/TrustPin-Info.plist
           cp macos/Runner/TrustPin-Info.plist.example macos/Runner/TrustPin-Info.plist
           cp assets/api-test.json.example assets/api-test.json
 
       - name: iOS (simulator, unsigned)
-        working-directory: sample_app
+        working-directory: example
         run: flutter build ios --simulator --debug
 
       # The macOS Runner signs with a development certificate (App Attest
       # entitlement), which CI doesn't have: build it unsigned with xcodebuild
       # after --config-only has prepared the Swift packages.
       - name: macOS (unsigned)
-        working-directory: sample_app
+        working-directory: example
         run: |
           flutter build macos --config-only --debug
           xcodebuild -workspace macos/Runner.xcworkspace -scheme Runner \
