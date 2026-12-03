@@ -1,0 +1,8 @@
+# Fixture: a .yaml file and an action in a subfolder of its repository.
+name: other
+on: workflow_call
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: example/subpath/sub/path@1111111111111111111111111111111111111111 # v1.1.0

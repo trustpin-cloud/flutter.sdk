@@ -7,26 +7,54 @@ on:
     types: [published, created]
   workflow_dispatch:
 
-permissions:
-  contents: write
-  pages: write
-  id-token: write
+# No default token scope; each job asks for what it needs.
+permissions: {}
 
 jobs:
-  deploy-docs:
+  # Every pinned action SHA must still be the commit of its tag on the
+  # action's official repository (scripts/ci/verify-action-pins.sh, owner
+  # ruling AM-227). The deploy job depends on it; there is no skip input.
+  verify-action-pins:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-    - uses: actions/checkout@v4
-    
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # The lookups are anonymous: no job token left in the git config.
+          persist-credentials: false
+
+      - name: Self-test the action pin verification
+        # Stubbed lookups, no network: the checker must fail on a moved,
+        # missing or unreachable tag before its online result is trusted.
+        run: scripts/test-verify-action-pins.sh
+
+      - name: Verify action pins
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci/verify-action-pins.sh
+
+  deploy-docs:
+    needs: verify-action-pins
+    runs-on: ubuntu-latest
+    permissions:
+      # peaceiris/actions-gh-pages pushes the gh-pages branch with the job token.
+      contents: write
+    steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      with:
+        # The deploy action authenticates with github_token on its own.
+        persist-credentials: false
+
     - name: Setup Flutter
-      uses: subosito/flutter-action@v2
+      uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
       with:
         flutter-version: '3.44.0'
         channel: 'stable'
-      
+
     - name: Install dependencies
       run: flutter pub get
-      
+
     - name: Generate documentation
       run: dart doc --output=doc
 
@@ -34,7 +62,7 @@ jobs:
       run: touch doc/.nojekyll
 
     - name: Deploy to GitHub Pages
-      uses: peaceiris/actions-gh-pages@v4
+      uses: peaceiris/actions-gh-pages@84c30a85c19949d7eee79c4ff27748b70285e453 # v4.1.0
       with:
         github_token: ${{ secrets.GITHUB_TOKEN }}
         publish_dir: ./doc

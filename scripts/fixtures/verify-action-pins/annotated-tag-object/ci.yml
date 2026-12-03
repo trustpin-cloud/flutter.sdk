@@ -1,0 +1,8 @@
+# Fixture: an annotated tag; the pin is the tag object, not the commit.
+name: annotated-tag-object
+on: push
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: example/annotated@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa # v2.0.0

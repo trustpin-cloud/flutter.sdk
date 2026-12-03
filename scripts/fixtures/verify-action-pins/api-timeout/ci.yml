@@ -1,0 +1,8 @@
+# Fixture: the REST API request hangs past the timeout.
+name: api-timeout
+on: push
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: example/apislow@1111111111111111111111111111111111111111 # v1.0.0
