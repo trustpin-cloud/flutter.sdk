@@ -1,0 +1,8 @@
+# Fixture: git ls-remote fails.
+name: lookup-failure
+on: push
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: example/failing@1111111111111111111111111111111111111111 # v1.0.0

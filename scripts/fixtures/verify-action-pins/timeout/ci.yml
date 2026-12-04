@@ -1,0 +1,8 @@
+# Fixture: git ls-remote hangs past the timeout.
+name: timeout
+on: push
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: example/slow@1111111111111111111111111111111111111111 # v1.0.0

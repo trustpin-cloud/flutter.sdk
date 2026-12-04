@@ -1,0 +1,8 @@
+# Fixture: the tag resolves to another commit on both sources.
+name: mismatch
+on: push
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: example/mismatch@1111111111111111111111111111111111111111 # v3.0.0

@@ -1,0 +1,15 @@
+# Fixture: uses values that are not <owner>/<repo>@<40-hex> # vX.Y.Z (lines 8-15).
+name: unreadable
+on: push
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: example/lightweight@v1.0.0
+      - uses: example/lightweight@1111111111111111111111111111111111111111 # v1
+      - uses: example/lightweight@1111111111111111111111111111111111111111
+      - uses: example/lightweight@111111111111111111111111111111111111111 # v1.0.0
+      - uses: example/lightweight@ABCDEF1111111111111111111111111111111111 # v1.0.0
+      - uses: "example/lightweight@1111111111111111111111111111111111111111 # v1.0.0"
+      - uses: .github/actions/local
+      - uses: docker://alpine:3

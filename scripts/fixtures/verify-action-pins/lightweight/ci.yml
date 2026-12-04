@@ -1,0 +1,26 @@
+# Fixture: a lightweight tag whose commit is the pin; duplicate pin, local uses,
+# `uses:` text in run strings (same line and block scalar), a comment.
+name: lightweight
+on: push
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: example/lightweight@1111111111111111111111111111111111111111 # v1.0.0
+      - name: Same pin again (checked once)
+        uses: example/lightweight@1111111111111111111111111111111111111111 # v1.0.0
+      - name: Not a uses key
+        run: 'echo "uses: example/unpinned@main"'
+      - name: Not a uses key either (block scalar)
+        run: |
+          echo start
+          uses: example/unpinned@main
+          - uses: example/unpinned@main
+          {uses: example/unpinned@main}
+      - name: Folded block scalar
+        run: >-
+          uses: example/unpinned@main
+      # - uses: example/unpinned@main (a comment is not a key)
+      - uses: ./.github/actions/local
+  local:
+    uses: ./.github/workflows/other.yaml

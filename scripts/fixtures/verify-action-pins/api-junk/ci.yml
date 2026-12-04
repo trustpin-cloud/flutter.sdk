@@ -1,0 +1,8 @@
+# Fixture: the REST API answers something that is not the expected JSON.
+name: api-junk
+on: push
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: example/apijunk@1111111111111111111111111111111111111111 # v1.0.0

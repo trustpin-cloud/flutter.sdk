@@ -1,0 +1,15 @@
+# Fixture: uses keys only a YAML parser sees (an escaped key; a key after a
+# quoted string the line check takes for a block scalar). The YAML
+# cross-check must fail both.
+name: yaml-only
+on: push
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - "u\x73es": example/escaped@main
+      - {run: "x
+          k: |
+            "
+            ,
+            uses: example/hidden@main}

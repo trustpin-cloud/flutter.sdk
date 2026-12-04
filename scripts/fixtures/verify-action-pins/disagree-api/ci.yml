@@ -1,0 +1,8 @@
+# Fixture: git ls-remote confirms the pin, the REST API names another commit.
+name: disagree-api
+on: push
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: example/apidiffers@1111111111111111111111111111111111111111 # v1.0.0
