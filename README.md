@@ -212,7 +212,7 @@ request of the pinned clients are refused.
 
 - **Minimum SDK**: API 25 (Android 7.1)+
 - **Compile SDK**: API 36
-- **Kotlin**: 2.3.0+
+- **Kotlin**: 2.2.0+
 - **Native Dependencies**: TrustPin Kotlin SDK 8.0.x and its OkHttp integration, with OkHttp 4.12.0 or later (automatically configured via Gradle)
 
 > The Flutter plugin declares `minSdk = 25` because the underlying TrustPin
