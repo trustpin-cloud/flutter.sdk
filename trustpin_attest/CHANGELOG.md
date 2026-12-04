@@ -30,6 +30,9 @@ not supported.
   `>=8.0.0 <8.1.0`.
 - Calls to your verifier are pinned with the behaviour of `trustpin_sdk`
   8.0.0; see its README, "Migrating to 8.0.0".
+- Android: the plugin no longer applies the Kotlin Gradle plugin itself.
+  Flutter's Gradle plugin applies it, and an app on Android Gradle plugin 9
+  with built-in Kotlin builds the plugin with that.
 
 ## [7.1.1]
 

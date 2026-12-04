@@ -94,6 +94,9 @@ a 7.x release of this package is not supported.
   `cloud.trustpin:kotlin-sdk` and `cloud.trustpin:trustpin-okhttp`
   `strictly("[8.0.0, 8.1.0)")`; `com.squareup.okhttp3:okhttp` 4.12.0 or later
   on Android.
+- Android: the plugin no longer applies the Kotlin Gradle plugin itself.
+  Flutter's Gradle plugin applies it, and an app on Android Gradle plugin 9
+  with built-in Kotlin builds the plugin with that.
 
 ### Removed
 
