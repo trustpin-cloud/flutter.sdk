@@ -48,8 +48,7 @@ tabs as the native SDKs' sample apps.
 ## Running the Sample
 
 > **Flutter 3.44.0 or later; iOS / macOS use Swift Package Manager only.**
-> From 7.1.0 the TrustPin plugins ship no podspec, and this app has no
-> `Podfile`. Flutter 3.44 has Swift Package Manager on by default; if you
+> Flutter 3.44 has Swift Package Manager on by default; if you
 > turned it off, turn it back on:
 > ```bash
 > flutter config --enable-swift-package-manager

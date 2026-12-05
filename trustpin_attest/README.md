@@ -43,7 +43,7 @@ is removed (see [Send the header](#send-the-header) and the `trustpin_sdk`
 README, "Migrating to 8.0.0").
 
 > **Flutter 3.44.0 or later; iOS and macOS through Swift Package Manager
-> only.** From 7.1.0 the plugin ships no podspec. Flutter 3.44 is the first
+> only.** Flutter 3.44 is the first
 > stable release with Swift Package Manager on by default; if you turned it
 > off, turn it back on:
 > ```bash

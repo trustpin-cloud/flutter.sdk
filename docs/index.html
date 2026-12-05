@@ -91,7 +91,7 @@
 </code></pre>
 <blockquote>
 <p><strong>Flutter 3.44.0 or later; iOS and macOS through Swift Package Manager
-only.</strong> From 7.1.0 the plugin ships no podspec. Flutter 3.44 is the first
+only.</strong> Flutter 3.44 is the first
 stable release with Swift Package Manager on by default; if you turned it
 off, turn it back on:</p>
 <pre class="language-bash"><code class="language-bash">flutter config --enable-swift-package-manager
@@ -201,7 +201,7 @@ coverage. <code>TrustPin.validationEvents</code> is unchanged.</li>
 <li><strong>Minimum iOS Version</strong>: 15.0+</li>
 <li><strong>Xcode</strong>: 16.3+</li>
 <li><strong>Swift</strong>: 6.1+</li>
-<li><strong>Native Dependencies</strong>: TrustPinKit 8.0.x, through Swift Package Manager (CocoaPods isn't supported from 7.1.0)</li>
+<li><strong>Native Dependencies</strong>: TrustPinKit 8.0.x, through Swift Package Manager</li>
 </ul>
 <p>An iPhone or iPad app that also runs on a Mac with Apple silicon must be
 signed there as described under <a href="#macos-requirements">macOS Requirements</a>.</p>
@@ -210,7 +210,7 @@ signed there as described under <a href="#macos-requirements">macOS Requirements
 <li><strong>Minimum macOS Version</strong>: 13.0+</li>
 <li><strong>Xcode</strong>: 16.3+</li>
 <li><strong>Swift</strong>: 6.1+</li>
-<li><strong>Native Dependencies</strong>: TrustPinKit 8.0.x, through Swift Package Manager (CocoaPods isn't supported from 7.1.0)</li>
+<li><strong>Native Dependencies</strong>: TrustPinKit 8.0.x, through Swift Package Manager</li>
 </ul>
 <blockquote>
 <p>Set <code>MACOSX_DEPLOYMENT_TARGET = 13.0</code> (or higher; <code>IPHONEOS_DEPLOYMENT_TARGET = 15.0</code> on iOS) in your Xcode project's build settings. Flutter uses this
@@ -1193,7 +1193,7 @@ with a token bound to the <code>Authorization</code> header, a sensitive call wi
 assertion, sign-out, reset, the attestation state, events and logs. See <a href="example/README.md">example/README.md</a>.</li>
 </ul>
 <p>Run the example:</p>
-<pre class="language-bash"><code class="language-bash"># The sample app uses Swift Package Manager (not CocoaPods) on iOS/macOS.
+<pre class="language-bash"><code class="language-bash"># The sample app uses Swift Package Manager on iOS/macOS.
 # Enable Flutter's SPM integration once per machine:
 flutter config --enable-swift-package-manager
 

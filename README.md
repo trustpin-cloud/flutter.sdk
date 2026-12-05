@@ -54,7 +54,7 @@ flutter pub get
 ```
 
 > **Flutter 3.44.0 or later; iOS and macOS through Swift Package Manager
-> only.** From 7.1.0 the plugin ships no podspec. Flutter 3.44 is the first
+> only.** Flutter 3.44 is the first
 > stable release with Swift Package Manager on by default; if you turned it
 > off, turn it back on:
 > ```bash
@@ -165,7 +165,7 @@ supported.
 - **Minimum iOS Version**: 15.0+
 - **Xcode**: 16.3+
 - **Swift**: 6.1+
-- **Native Dependencies**: TrustPinKit 8.0.x, through Swift Package Manager (CocoaPods isn't supported from 7.1.0)
+- **Native Dependencies**: TrustPinKit 8.0.x, through Swift Package Manager
 
 An iPhone or iPad app that also runs on a Mac with Apple silicon must be
 signed there as described under [macOS Requirements](#macos-requirements).
@@ -175,7 +175,7 @@ signed there as described under [macOS Requirements](#macos-requirements).
 - **Minimum macOS Version**: 13.0+
 - **Xcode**: 16.3+
 - **Swift**: 6.1+
-- **Native Dependencies**: TrustPinKit 8.0.x, through Swift Package Manager (CocoaPods isn't supported from 7.1.0)
+- **Native Dependencies**: TrustPinKit 8.0.x, through Swift Package Manager
 
 > Set `MACOSX_DEPLOYMENT_TARGET = 13.0` (or higher; `IPHONEOS_DEPLOYMENT_TARGET
 > = 15.0` on iOS) in your Xcode project's build settings. Flutter uses this
@@ -915,7 +915,7 @@ same two tabs as the native SDKs' samples:
 Run the example:
 
 ```bash
-# The sample app uses Swift Package Manager (not CocoaPods) on iOS/macOS.
+# The sample app uses Swift Package Manager on iOS/macOS.
 # Enable Flutter's SPM integration once per machine:
 flutter config --enable-swift-package-manager
 
