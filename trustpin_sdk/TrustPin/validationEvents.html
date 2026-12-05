@@ -76,8 +76,9 @@ verdicts from every TrustPin instance, each event tagged with the
 <a href="../../trustpin_sdk/TrustPin/shared.html">shared</a>). The listener observes; it never decides — by the time an
 event arrives the connection has already been allowed or rejected, and
 nothing done with the event can change that verdict.</p>
-<p>Failure events fire only for definitive pin verdicts (<code>PINS_MISMATCH</code>,
-<code>ALL_PINS_EXPIRED</code>, <code>DOMAIN_NOT_REGISTERED</code> in strict mode) and carry
+<p>Failure events fire only for definitive verdicts (<code>PINS_MISMATCH</code>,
+<code>ALL_PINS_EXPIRED</code>, <code>DOMAIN_NOT_REGISTERED</code> in strict mode,
+<code>PLATFORM_TRUST_FAILED</code> in every mode) and carry
 the presented leaf certificate as PEM — attacker-supplied data, so
 sanitize it before rendering or forwarding. Transient conditions
 (configuration fetch failures, timeouts) still fail verification through
@@ -92,8 +93,10 @@ when a registered domain's certificate matches a pin.</p>
   }
 });
 </code></pre>
-<p>The native listener is installed when the first subscription starts and
-removed when the last one cancels.</p>
+<p>The native listener is installed when the plugin attaches to its first
+engine; events reach Dart while this stream has a subscriber.
+Verification outcomes, which travel on the same native channel, are not
+on this stream: see <a href="../../trustpin_sdk/TrustPin/verificationOutcomes.html">verificationOutcomes</a>.</p>
 </section>
 
     
@@ -101,6 +104,7 @@ removed when the last one cancels.</p>
   <h2><span>Implementation</span></h2>
   <pre class="language-dart"><code class="language-dart">static Stream&lt;TrustPinValidationEvent&gt; get validationEvents =&gt;
     TrustPinSDKPlatform.instance.validationEvents
+        .where((event) =&gt; event[_eventKind] != _outcomeKind)
         .map(TrustPinValidationEvent.fromMap);</code></pre>
 </section>
 
@@ -131,7 +135,7 @@ removed when the last one cancels.</p>
 <footer>
   <span class="no-break">
     trustpin_sdk
-      7.1.1
+      8.0.0
   </span>
   
 </footer>

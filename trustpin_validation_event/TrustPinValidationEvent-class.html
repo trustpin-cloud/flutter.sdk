@@ -60,8 +60,10 @@ telemetry — recording suspected machine-in-the-middle incidents and
 monitoring a pinning rollout — and are strictly observational: by the time
 an event reaches Dart the connection has already been allowed or rejected,
 and nothing done with the event can change that verdict.</p>
-<p>Failure events fire only for <em>definitive</em> pin verdicts — <code>PINS_MISMATCH</code>,
-<code>ALL_PINS_EXPIRED</code>, and <code>DOMAIN_NOT_REGISTERED</code> (strict mode). Transient
+<p>Failure events fire only for <em>definitive</em> verdicts — <code>PINS_MISMATCH</code>,
+<code>ALL_PINS_EXPIRED</code>, <code>DOMAIN_NOT_REGISTERED</code> (strict mode), and
+<code>PLATFORM_TRUST_FAILED</code> (the system does not trust the server, or its
+certificate is not valid for the host; refused in every mode). Transient
 conditions (configuration fetch failures, timeouts, lifecycle errors) fail
 verification per the documented error contract but are operational noise,
 not pin verdicts, and produce no event. Success events fire when a
@@ -132,7 +134,8 @@ failure events.
 </dt>
 <dd>
   The verdict for a failure event, carrying the stable error code
-(<code>PINS_MISMATCH</code>, <code>ALL_PINS_EXPIRED</code>, or <code>DOMAIN_NOT_REGISTERED</code>).
+(<code>PINS_MISMATCH</code>, <code>ALL_PINS_EXPIRED</code>, <code>DOMAIN_NOT_REGISTERED</code>, or
+<code>PLATFORM_TRUST_FAILED</code>).
 <code>null</code> for a success event.
   <div class="features"><span class="feature">final</span></div>
 
@@ -284,7 +287,7 @@ failure events.
 <footer>
   <span class="no-break">
     trustpin_sdk
-      7.1.1
+      8.0.0
   </span>
   
 </footer>

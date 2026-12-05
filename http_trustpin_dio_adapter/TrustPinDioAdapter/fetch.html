@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="X-UA-Compatible" content="IE=edge">
+  <meta name="viewport" content="width=device-width, height=device-height, initial-scale=1, user-scalable=no">
+  <meta name="description" content="API docs for the fetch method from the TrustPinDioAdapter class, for the Dart programming language.">
+  <title>fetch method - TrustPinDioAdapter class - trustpin_dio_adapter library - Dart API</title>
+
+
+  
+  <link rel="preconnect" href="https://fonts.gstatic.com">
+  <link href="https://fonts.googleapis.com/css2?family=Roboto+Mono:ital,wght@0,300;0,400;0,500;0,700;1,400&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400,0,0" rel="stylesheet">
+  
+  <link rel="stylesheet" href="../../static-assets/github.css?v1">
+  <link rel="stylesheet" href="../../static-assets/styles.css?v1">
+  <link rel="icon" href="../../static-assets/favicon.png?v1">
+  
+</head>
+
+<body data-base-href="../../" data-using-base-href="false" class="light-theme">
+<div id="overlay-under-drawer"></div>
+<header id="title">
+  <span id="sidenav-left-toggle" class="material-symbols-outlined" role="button" tabindex="0">menu</span>
+  <ol class="breadcrumbs gt-separated dark hidden-xs">
+    <li><a href="../../index.html">trustpin_sdk</a></li>
+    <li><a href="../../http_trustpin_dio_adapter/">http&#47;trustpin_dio_adapter.dart</a></li>
+    <li><a href="../../http_trustpin_dio_adapter/TrustPinDioAdapter-class.html">TrustPinDioAdapter</a></li>
+    <li class="self-crumb">fetch method</li>
+  </ol>
+  <div class="self-name">fetch</div>
+  <form class="search navbar-right" role="search">
+    <input type="text" id="search-box" autocomplete="off" disabled class="form-control typeahead" placeholder="Loading search...">
+  </form>
+  <button class="toggle" id="theme-button" title="Toggle between light and dark mode" aria-label="Light and dark mode toggle">
+    <span id="dark-theme-button" class="material-symbols-outlined" aria-hidden="true">
+      dark_mode
+    </span>
+    <span id="light-theme-button" class="material-symbols-outlined" aria-hidden="true">
+      light_mode
+    </span>
+  </button>
+</header>
+<main>
+<div
+    id="dartdoc-main-content"
+    class="main-content"
+    data-above-sidebar="http_trustpin_dio_adapter&#47;TrustPinDioAdapter-class-sidebar.html"
+    data-below-sidebar="">
+    <div>
+<h1><span class="kind-method">fetch</span> method 
+</h1></div>
+
+    <section class="multi-line-signature">
+      
+  <div>
+    <ol class="annotation-list">
+        <li>@<a href="https://api.flutter.dev/flutter/dart-core/override-constant.html">override</a></li>
+    </ol>
+  </div>
+<span class="returntype"><a href="https://api.flutter.dev/flutter/dart-async/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://pub.dev/documentation/dio/5.11.1/dio/ResponseBody-class.html">ResponseBody</a></span>&gt;</span></span>
+<span class="name ">fetch</span>(<wbr><ol class="parameter-list single-line"> <li><span class="parameter" id="fetch-param-options"><span class="type-annotation"><a href="https://pub.dev/documentation/dio/5.11.1/dio/RequestOptions-class.html">RequestOptions</a></span> <span class="parameter-name">options</span>, </span></li>
+<li><span class="parameter" id="fetch-param-requestStream"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-async/Stream-class.html">Stream</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://api.flutter.dev/flutter/dart-typed_data/Uint8List-class.html">Uint8List</a></span>&gt;</span>?</span> <span class="parameter-name">requestStream</span>, </span></li>
+<li><span class="parameter" id="fetch-param-cancelFuture"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-async/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter">void</span>&gt;</span>?</span> <span class="parameter-name">cancelFuture</span></span></li>
+</ol>)
+
+      <div class="features"><span class="feature">override</span></div>
+
+    </section>
+    
+<section class="desc markdown">
+  <p>Implement this method to make real HTTP requests.</p>
+<p><code>options</code> are the request options.</p>
+<p><code>requestStream</code> is the request stream. It will not be null only when
+the request body is not empty.
+Use <code>requestStream</code> if your code rely on <a href="https://pub.dev/documentation/dio/5.11.1/dio/RequestOptions/onSendProgress.html">RequestOptions.onSendProgress</a>.</p>
+<p><code>cancelFuture</code> corresponds to <a href="https://pub.dev/documentation/dio/5.11.1/dio/CancelToken-class.html">CancelToken</a> handling.
+When the request is canceled, <code>cancelFuture</code> will be resolved.
+To await if a request has been canceled:</p>
+<pre class="language-dart"><code class="language-dart">cancelFuture?.then((_) =&gt; print('request cancelled!'));
+</code></pre>
+</section>
+
+
+    
+<section class="summary source-code" id="source">
+  <h2><span>Implementation</span></h2>
+  <pre class="language-dart"><code class="language-dart">@override
+Future&lt;ResponseBody&gt; fetch(
+  RequestOptions options,
+  Stream&lt;Uint8List&gt;? requestStream,
+  Future&lt;void&gt;? cancelFuture,
+) async {
+  if (_closed) {
+    throw DioException.connectionError(
+      requestOptions: options,
+      reason: &#39;The adapter was closed.&#39;,
+    );
+  }
+
+  final headers = &lt;String&gt;[];
+  options.headers.forEach((name, value) {
+    if (value == null) return;
+    if (value is Iterable) {
+      for (final v in value) {
+        headers
+          ..add(name)
+          ..add(&#39;$v&#39;);
+      }
+    } else {
+      headers
+        ..add(name)
+        ..add(&#39;$value&#39;);
+    }
+  });
+
+  &#47;&#47; Up to 4 MiB of the body is buffered: a body that ends within it is
+  &#47;&#47; sent inline (replayable on 307 and 308); a longer one is streamed,
+  &#47;&#47; starting with the buffered prefix.
+  Uint8List? inline;
+  Stream&lt;List&lt;int&gt;&gt;? rest;
+  if (requestStream != null) {
+    final prefix = await _bufferPrefix(requestStream);
+    if (prefix.rest == null) {
+      inline = prefix.bytes;
+    } else {
+      rest = prefix.rest;
+    }
+  }
+
+  final connectTimeout = _positive(options.connectTimeout);
+  final started = DateTime.now();
+  final TransportExchange exchange;
+  try {
+    var start = _channel.start(
+      instanceId: _instanceId,
+      method: options.method,
+      url: options.uri,
+      headers: headers,
+      body: inline == null || inline.isEmpty ? null : inline,
+      streamed: rest != null,
+      followRedirects: options.followRedirects,
+      maxRedirects: options.maxRedirects,
+    );
+    if (connectTimeout != null) {
+      start = start.timeout(connectTimeout, onTimeout: () {
+        &#47;&#47; The exchange, if it is created later, is cancelled below.
+        start.then((created) =&gt; created.cancel()).ignore();
+        throw DioException.connectionTimeout(
+          requestOptions: options,
+          timeout: connectTimeout,
+        );
+      });
+    }
+    exchange = await start;
+  } on TransportFailure catch (failure) {
+    throw _map(failure, options);
+  }
+  final tracked = WeakReference(exchange);
+  _inFlight
+    ..removeWhere((e) =&gt; e.target == null)
+    ..add(tracked);
+  unawaited(exchange.done.whenComplete(() =&gt; _inFlight.remove(tracked)));
+  if (_closed) exchange.cancel();
+
+  &#47;&#47; Dio itself reports the CancelToken&#39;s error; the adapter only stops
+  &#47;&#47; the native request.
+  cancelFuture?.whenComplete(exchange.cancel);
+
+  final sendTimeout = _positive(options.sendTimeout);
+  if (rest != null) {
+    unawaited(exchange
+        .sendBody(
+          rest,
+          guardWrite: sendTimeout == null
+              ? null
+              : (write) =&gt; write.timeout(sendTimeout, onTimeout: () {
+                    final error = DioException.sendTimeout(
+                      timeout: sendTimeout,
+                      requestOptions: options,
+                    );
+                    exchange.cancel(error);
+                    throw error;
+                  }),
+        )
+        .catchError((Object _) {}));
+  }
+
+  TransportHead head;
+  try {
+    var headFuture = exchange.head;
+    if (connectTimeout != null) {
+      final left = connectTimeout - DateTime.now().difference(started);
+      headFuture = headFuture.timeout(
+        left.isNegative ? Duration.zero : left,
+        onTimeout: () {
+          final error = DioException.connectionTimeout(
+            requestOptions: options,
+            timeout: connectTimeout,
+          );
+          exchange.cancel(error);
+          throw error;
+        },
+      );
+    }
+    head = await headFuture;
+  } on TransportFailure catch (failure) {
+    throw _map(failure, options);
+  } on DioException {
+    rethrow;
+  } catch (e, s) {
+    &#47;&#47; An error of the request&#39;s own body stream.
+    throw DioException(requestOptions: options, error: e, stackTrace: s);
+  }
+
+  final responseHeaders = &lt;String, List&lt;String&gt;&gt;{};
+  for (var i = 0; i &lt; head.headers.length; i += 2) {
+    responseHeaders
+        .putIfAbsent(head.headers[i].toLowerCase(), () =&gt; [])
+        .add(head.headers[i + 1]);
+  }
+
+  Stream&lt;Uint8List&gt; stream = exchange.body.handleError(
+    (Object e) =&gt; throw e is TransportFailure ? _map(e, options) : e,
+  );
+  final receiveTimeout = _positive(options.receiveTimeout);
+  if (receiveTimeout != null) {
+    stream = stream.timeout(receiveTimeout, onTimeout: (sink) {
+      final error = DioException.receiveTimeout(
+        timeout: receiveTimeout,
+        requestOptions: options,
+      );
+      exchange.cancel(error);
+      sink
+        ..addError(error)
+        ..close();
+    });
+  }
+
+  return ResponseBody(
+    stream,
+    head.status,
+    statusMessage: head.reason,
+    headers: responseHeaders,
+    isRedirect: head.redirects.isNotEmpty ||
+        const {301, 302, 303, 307, 308}.contains(head.status),
+    redirects: [
+      for (final r in head.redirects)
+        RedirectRecord(r.status, r.method, r.url),
+    ],
+    onClose: exchange.cancel,
+  );
+}</code></pre>
+</section>
+
+
+  </div> <!-- /.main-content -->
+  <div id="dartdoc-sidebar-left" class="sidebar sidebar-offcanvas-left">
+    <!-- The search input and breadcrumbs below are only responsively visible at low resolutions. -->
+<header id="header-search-sidebar" class="hidden-l">
+  <form class="search-sidebar" role="search">
+    <input type="text" id="search-sidebar" autocomplete="off" disabled class="form-control typeahead" placeholder="Loading search...">
+  </form>
+</header>
+<ol class="breadcrumbs gt-separated dark hidden-l" id="sidebar-nav">
+    <li><a href="../../index.html">trustpin_sdk</a></li>
+    <li><a href="../../http_trustpin_dio_adapter/">trustpin_dio_adapter</a></li>
+    <li><a href="../../http_trustpin_dio_adapter/TrustPinDioAdapter-class.html">TrustPinDioAdapter</a></li>
+    <li class="self-crumb">fetch method</li>
+</ol>
+
+    <h5>TrustPinDioAdapter class</h5>
+    <div id="dartdoc-sidebar-left-content"></div>
+  </div><!--/.sidebar-offcanvas-->
+  <div id="dartdoc-sidebar-right" class="sidebar sidebar-offcanvas-right">
+</div><!--/.sidebar-offcanvas-->
+</main>
+<footer>
+  <span class="no-break">
+    trustpin_sdk
+      8.0.0
+  </span>
+  
+</footer>
+
+
+<script src="../../static-assets/highlight.pack.js?v1"></script>
+<script src="../../static-assets/docs.dart.js"></script>
+
+</body>
+</html>
+

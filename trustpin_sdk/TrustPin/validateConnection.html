@@ -54,7 +54,7 @@
 
     <section class="multi-line-signature">
       
-<span class="returntype"><a href="https://api.flutter.dev/flutter/dart-async/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter">void</span>&gt;</span></span>
+<span class="returntype"><a href="https://api.flutter.dev/flutter/dart-async/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="../../trustpin_verification_outcome/TrustPinVerificationOutcome-class.html">TrustPinVerificationOutcome</a></span>&gt;</span></span>
 <span class="name ">validateConnection</span>(<wbr><ol class="parameter-list"> <li><span class="parameter" id="validateConnection-param-host"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/String-class.html">String</a></span> <span class="parameter-name">host</span>, {</span></li>
 <li><span class="parameter" id="validateConnection-param-port"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/int-class.html">int</a></span> <span class="parameter-name">port</span> = <span class="default-value">443</span>, </span></li>
 <li><span class="parameter" id="validateConnection-param-timeout"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/Duration-class.html">Duration</a>?</span> <span class="parameter-name">timeout</span>, </span></li>
@@ -65,32 +65,43 @@
     </section>
     
 <section class="desc markdown">
-  <p>Validates that <code>host</code>:<code>port</code> is allowed under this instance's pinning
-configuration. Returns normally on success.</p>
-<p>The platform composes the leaf-certificate fetch and pin verification
-inside a single channel call, so the certificate never enters the Dart
-isolate. This is the recommended entry point for cert-pinned HTTPS;
-<a class="deprecated" href="../../trustpin_sdk/TrustPin/fetchCertificate.html">fetchCertificate</a> and <a class="deprecated" href="../../trustpin_sdk/TrustPin/verify.html">verify</a> remain available for diagnostic or
-custom-flow use cases.</p>
+  <p>Connects to <code>host</code>:<code>port</code> and checks the server with this instance's
+pinning configuration. Returns how the server was accepted.</p>
+<p>The check runs in the native SDK, on the connection it makes: the
+platform's trust evaluation, the host name check, then the pins of the
+domain. The certificate never enters the Dart isolate.</p>
 <pre class="language-dart"><code class="language-dart">try {
-  await TrustPin.shared.validateConnection('api.example.com');
+  final outcome = await TrustPin.shared.validateConnection('api.example.com');
+  print('Matched pin: ${outcome.matchedPin.name}');
 } on TrustPinException catch (e) {
   if (e.isPinsMismatch) {
     // Certificate didn't match any configured pin.
   }
 }
 </code></pre>
-<p><code>timeout</code> is an optional upper bound on the entire operation (TLS
-handshake, chain validation, configuration refresh if any, and pin
-comparison). When <code>null</code>, the platform default is used.</p>
+<p><code>host</code> is the host only, in ASCII form: <code>api.example.com</code>, an IPv4
+address or an IPv6 literal without brackets (<code>::1</code>). A value with a
+scheme, a path, a port, user information or whitespace, an empty value
+and a non-ASCII value are refused with <code>INVALID_ARGUMENTS</code> before any
+connection is made. Pass an internationalized name in its <code>xn--</code> form.
+Nothing is rewritten.</p>
+<p><code>timeout</code> bounds the whole operation. When <code>null</code> the native default of
+30 seconds applies; the native side keeps a given value between 10 and
+120 seconds.</p>
+<p>The result checks only the connection this call made, not later
+connections an HTTP client opens to the same host.</p>
 <ul>
+<li>Throws <a href="../../trustpin_exception/TrustPinException-class.html">TrustPinException</a> with code <code>INVALID_ARGUMENTS</code> if <code>host</code> is not a bare ASCII host.</li>
 <li>Throws <a href="../../trustpin_exception/TrustPinException-class.html">TrustPinException</a> with code <code>INVALID_PROJECT_CONFIG</code> if <a href="../../trustpin_sdk/TrustPin/setup.html">setup</a> has not been called.</li>
-<li>Throws <a href="../../trustpin_exception/TrustPinException-class.html">TrustPinException</a> with code <code>INVALID_SERVER_CERT</code> on connection failure.</li>
+<li>Throws <a href="../../trustpin_exception/TrustPinException-class.html">TrustPinException</a> with code <code>PLATFORM_TRUST_FAILED</code> if the system does not trust the server's chain, or the certificate is not valid for <code>host</code>.</li>
+<li>Throws <a href="../../trustpin_exception/TrustPinException-class.html">TrustPinException</a> with code <code>INVALID_SERVER_CERT</code> if <code>host</code> or <code>port</code> is not usable, or the connection failed before the server presented a certificate.</li>
 <li>Throws <a href="../../trustpin_exception/TrustPinException-class.html">TrustPinException</a> with code <code>DOMAIN_NOT_REGISTERED</code> if domain is not configured (strict mode only).</li>
 <li>Throws <a href="../../trustpin_exception/TrustPinException-class.html">TrustPinException</a> with code <code>PINS_MISMATCH</code> if the certificate is rejected.</li>
 <li>Throws <a href="../../trustpin_exception/TrustPinException-class.html">TrustPinException</a> with code <code>ALL_PINS_EXPIRED</code> if no usable pins remain for the domain.</li>
+<li>Throws <a href="../../trustpin_exception/TrustPinException-class.html">TrustPinException</a> with code <code>CONFIGURATION_VALIDATION_FAILED</code> if the configuration lists the domain more than once.</li>
 <li>Throws <a href="../../trustpin_exception/TrustPinException-class.html">TrustPinException</a> with code <code>ERROR_FETCHING_PINNING_INFO</code> if pinning information cannot be retrieved.</li>
 <li>Throws <a href="../../trustpin_exception/TrustPinException-class.html">TrustPinException</a> with code <code>FETCH_CERTIFICATE_TIMEOUT</code> if <code>timeout</code> is exceeded.</li>
+<li>Throws <a href="../../trustpin_exception/TrustPinException-class.html">TrustPinException</a> with code <code>VALIDATE_CONNECTION_ERROR</code> if the platform's reply cannot be read as an accepted outcome.</li>
 </ul>
 </section>
 
@@ -98,13 +109,15 @@ comparison). When <code>null</code>, the platform default is used.</p>
     
 <section class="summary source-code" id="source">
   <h2><span>Implementation</span></h2>
-  <pre class="language-dart"><code class="language-dart">Future&lt;void&gt; validateConnection(
+  <pre class="language-dart"><code class="language-dart">Future&lt;TrustPinVerificationOutcome&gt; validateConnection(
   String host, {
   int port = 443,
   Duration? timeout,
 }) async {
+  _checkHost(host);
+  final Map&lt;Object?, Object?&gt; reply;
   try {
-    await TrustPinSDKPlatform.instance.validateConnection(
+    reply = await TrustPinSDKPlatform.instance.validateConnection(
       host,
       port: port,
       timeoutMs: timeout?.inMilliseconds,
@@ -113,6 +126,20 @@ comparison). When <code>null</code>, the platform default is used.</p>
   } catch (e) {
     throw TrustPinException.fromPlatformException(e);
   }
+  final TrustPinVerificationOutcome outcome;
+  try {
+    outcome = TrustPinVerificationOutcome.fromMap(reply);
+  } on FormatException catch (e) {
+    throw TrustPinException(_validateConnectionError,
+        &#39;Unreadable validateConnection reply: ${e.message}&#39;);
+  }
+  &#47;&#47; The native call returns only for an accepted server; anything else is
+  &#47;&#47; a broken reply and is refused.
+  if (!outcome.isAccepted) {
+    throw const TrustPinException(_validateConnectionError,
+        &#39;validateConnection replied without accepting the server&#39;);
+  }
+  return outcome;
 }</code></pre>
 </section>
 
@@ -141,7 +168,7 @@ comparison). When <code>null</code>, the platform default is used.</p>
 <footer>
   <span class="no-break">
     trustpin_sdk
-      7.1.1
+      8.0.0
   </span>
   
 </footer>
