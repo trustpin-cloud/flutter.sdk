@@ -28,15 +28,22 @@ verifying tokens in your API are covered at
 
 ```yaml
 dependencies:
-  trustpin_sdk: ^7.1.1
-  trustpin_attest: ^7.1.1
+  trustpin_sdk: ^8.0.0
+  trustpin_attest: ^8.0.0
 ```
 
-Both packages must be on the same version. They wrap the native 7.1.x SDKs
-(`TrustPinAttestKit`, `cloud.trustpin:kotlin-attest`).
+Both packages must be on the same version. They wrap the native 8.0.x SDKs
+(`TrustPinAttestKit`, `cloud.trustpin:kotlin-attest`). Going back from 8.0.0
+to a 7.x release is not supported.
+
+**From 7.x:** attested hosts are written in ASCII form (see
+[Configure](#configure)), and the header is added by `trustpin_sdk`'s pinned
+clients, `TrustPinHttpClient` and `TrustPinDioAdapter`; `TrustPinDioInterceptor`
+is removed (see [Send the header](#send-the-header) and the `trustpin_sdk`
+README, "Migrating to 8.0.0").
 
 > **Flutter 3.44.0 or later; iOS and macOS through Swift Package Manager
-> only.** From 7.1.0 the plugin ships no podspec. Flutter 3.44 is the first
+> only.** Flutter 3.44 is the first
 > stable release with Swift Package Manager on by default; if you turned it
 > off, turn it back on:
 > ```bash
@@ -91,6 +98,10 @@ with a number, the app contacts Google Play services from setup on.
   query or fragment. IP addresses are refused.
 - Attested hosts: one to fifty host names, each exact or `*.example.com` for
   exactly one label. Only these hosts ever receive the header.
+- Write host names in ASCII form: an internationalized name in its `xn--`
+  form. A host written in Unicode makes setup fail with
+  `INVALID_CONFIGURATION`, and a request whose host is written in Unicode is
+  not attested.
 
 Or configure in code with `TrustPinAttestConfiguration` and `setup`.
 
@@ -135,25 +146,25 @@ binding is set.
 
 ## Send the header
 
-`trustpin_sdk`'s HTTP integrations add the header automatically to HTTPS
+`trustpin_sdk`'s pinned HTTP clients add the header automatically to HTTPS
 requests for the attested hosts:
 
 ```dart
 // package:http
-final client = TrustPinHttpClient.create();
+final client = TrustPinHttpClient();
 
-// Dio: pass the instance so redirects of attested requests are followed
-final dio = Dio();
-dio.interceptors.add(TrustPinDioInterceptor(dio: dio));
+// Dio
+final dio = Dio()..httpClientAdapter = TrustPinDioAdapter();
 ```
 
+- The header is added by the platform's HTTP client the request goes
+  through, so it does not appear in the request headers your Dart code sees.
 - Requests are never failed by the SDK: when no token is ready in a short,
   bounded time, the request goes out **without** the header, and your API
   decides.
 - A header the request already carries is never replaced.
-- A redirect never carries the header to another host: the integrations
-  follow redirects of attested `GET` and `HEAD` requests themselves, pinning
-  each hop and asking for its own header.
+- A redirect never carries the header to another host: each redirect hop gets
+  the header for its own URL.
 
 For other HTTP clients:
 
@@ -165,12 +176,10 @@ final headers = await TrustPin.shared.attestationHeaders(
 ```
 
 and `TrustPin.shared.redirectedRequestHeaders(...)` for each redirect hop.
-For non-HTTP transports (gRPC, WebSockets), `await TrustPinAttest.shared.getToken()`
-and send it in the `TrustPin-Attestation` header.
-
-The interceptors check the server's certificate before each request; the
-request itself goes out on Dart's own connection. Binding the token to the
-session keeps a token useless outside it.
+TrustPin does not pin those other clients. For non-HTTP transports (gRPC,
+WebSockets), `await TrustPinAttest.shared.getToken()` and send it in the
+`TrustPin-Attestation` header; these connections are not pinned either.
+Binding the token to the session keeps a token useless outside it.
 
 ## Sensitive operations: assertions
 
@@ -303,7 +312,7 @@ TrustPinAttest.shared.events.listen((event) {
 
 ## Example
 
-The [sample app](https://github.com/trustpin-cloud/flutter.sdk/tree/main/sample_app)
+The [sample app](https://github.com/trustpin-cloud/flutter.sdk/tree/main/example)
 has an **Attestation** tab: setup, a protected call with a token bound to the
 `Authorization` header, a sensitive call with an assertion, sign-out and
 reset, with the SDK's events in the tab's log.

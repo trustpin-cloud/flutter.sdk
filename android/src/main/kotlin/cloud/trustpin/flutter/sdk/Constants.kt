@@ -4,9 +4,7 @@ package cloud.trustpin.flutter.sdk
 internal object Method {
     const val SETUP = "setup"
     const val SETUP_FROM_BUNDLE = "setupWithNativeBundle"
-    const val VERIFY = "verify"
     const val SET_LOG_LEVEL = "setLogLevel"
-    const val FETCH_CERTIFICATE = "fetchCertificate"
     const val VALIDATE_CONNECTION = "validateConnection"
     const val AWAIT_CONFIGURATION = "awaitConfiguration"
     const val IS_CONFIGURATION_LOADED = "isConfigurationLoaded"
@@ -22,8 +20,6 @@ internal object Arg {
     const val INSTANCE_ID = "instanceId"
     const val CONFIGURATION_URL = "configurationURL"
     const val MODE = "mode"
-    const val DOMAIN = "domain"
-    const val CERTIFICATE = "certificate"
     const val LOG_LEVEL = "logLevel"
     const val HOST = "host"
     const val PORT = "port"
@@ -41,10 +37,10 @@ internal object ErrorCode {
     // fallbacks for unclassified errors.
     const val INVALID_ARGUMENTS = "INVALID_ARGUMENTS"
     const val CANCELLED = "CANCELLED"
+    // Transport: the engine already has its maximum of requests in flight.
+    const val TOO_MANY_REQUESTS = "TOO_MANY_REQUESTS"
     const val SETUP = "SETUP_ERROR"
-    const val VERIFY = "VERIFY_ERROR"
     const val SET_LOG_LEVEL = "SET_LOG_LEVEL_ERROR"
-    const val FETCH_CERTIFICATE = "FETCH_CERTIFICATE_ERROR"
     const val VALIDATE_CONNECTION = "VALIDATE_CONNECTION_ERROR"
     const val AWAIT_CONFIGURATION = "AWAIT_CONFIGURATION_ERROR"
     const val ATTESTATION_HEADERS = "ATTESTATION_HEADERS_ERROR"
@@ -60,6 +56,17 @@ internal object ErrorCode {
     const val DOMAIN_NOT_REGISTERED = "DOMAIN_NOT_REGISTERED"
     const val FETCH_CERTIFICATE_TIMEOUT = "FETCH_CERTIFICATE_TIMEOUT"
     const val CONFIG_INTEGRITY_FAILED = "CONFIG_INTEGRITY_FAILED"
+    // The system does not trust the server's chain, or the certificate is not
+    // valid for the host. Refused in every mode; not a setup problem.
+    const val PLATFORM_TRUST_FAILED = "PLATFORM_TRUST_FAILED"
+
+    // Codes of the native HTTP transport (plan 1.2), produced only by
+    // requests sent through it.
+    const val HANDSHAKE_REJECTED = "HANDSHAKE_REJECTED"
+    const val INSECURE_REDIRECT = "INSECURE_REDIRECT"
+    const val REDIRECT_LIMIT = "REDIRECT_LIMIT"
+    const val BODY_NOT_REPLAYABLE = "BODY_NOT_REPLAYABLE"
+    const val CONNECTION_FAILED = "CONNECTION_FAILED"
 
     // Android-only codes: the iOS/macOS native SDK has no equivalent error
     // cases, so these are never produced on Apple platforms.
@@ -71,6 +78,8 @@ internal object ErrorCode {
 
 /** Keys of the validation- and log-event maps sent to Dart. Keep in sync with the Dart side. */
 internal object EventKey {
+    const val KIND = "kind"
+    const val OUTCOME = "outcome"
     const val INSTANCE_ID = "instanceId"
     const val DOMAIN = "domain"
     const val CODE = "code"
@@ -79,13 +88,27 @@ internal object EventKey {
     const val LEVEL = "level"
 }
 
+/** Values of [EventKey.KIND] on the validation event channel. Keep in sync with the Dart side. */
+internal object EventKind {
+    const val SUCCESS = "success"
+    const val FAILURE = "failure"
+    const val OUTCOME = "outcome"
+}
+
+/** Keys of the verification-outcome map sent to Dart. Keep in sync with the Dart side. */
+internal object OutcomeKey {
+    const val IS_ACCEPTED = "isAccepted"
+    const val MATCHED_PIN = "matchedPin"
+    const val CA_COVERAGE = "caCoverage"
+}
+
 /** Default TCP port used when callers omit `port`. */
 internal const val DEFAULT_TLS_PORT: Int = 443
 
 /** Method-channel name shared by the platform interface. */
 internal const val CHANNEL_NAME: String = "cloud.trustpin.sdk.flutter"
 
-/** Event-channel name carrying pin-validation verdicts to Dart. */
+/** Event-channel name carrying validation verdicts and outcomes to Dart. */
 internal const val VALIDATION_EVENTS_CHANNEL_NAME: String =
     CHANNEL_NAME + "/validation_events"
 

@@ -1,5 +1,5 @@
 group = "cloud.trustpin.flutter.sdk"
-version = "7.1.1"
+version = "8.0.0"
 
 buildscript {
     ext.kotlin_version = "2.3.0"
@@ -22,7 +22,12 @@ allprojects {
 }
 
 apply plugin: "com.android.library"
-apply plugin: "kotlin-android"
+
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
+    }
+}
 
 android {
     namespace = "cloud.trustpin.flutter.sdk"
@@ -32,12 +37,6 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-    }
-
-    kotlin {
-        compilerOptions {
-            jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
-        }
     }
 
     sourceSets {
@@ -52,17 +51,34 @@ android {
     }
 
     dependencies {
-        // Pin the native SDK to the 7.1.x patch line, from 7.1.1. `strictly` prevents
-        // Gradle's conflict resolution from silently selecting a newer
-        // minor/major pulled in transitively by the consuming app.
+        // Pin the native SDK and its OkHttp integration to the 8.0.x patch
+        // line. `strictly` prevents Gradle's conflict resolution from silently
+        // selecting a newer minor/major pulled in transitively by the
+        // consuming app, and both artifacts must come from the same release.
         implementation("cloud.trustpin:kotlin-sdk") {
             version {
-                strictly("[7.1.1, 7.2.0)")
+                strictly("[8.0.0, 8.1.0)")
+            }
+        }
+        implementation("cloud.trustpin:trustpin-okhttp") {
+            version {
+                strictly("[8.0.0, 8.1.0)")
+            }
+        }
+        // trustpin-okhttp compiles against OkHttp without bringing it in.
+        // 4.12.0 is the version its evidence covers; an app may raise it
+        // (5.x included), and Gradle then picks the app's version.
+        implementation("com.squareup.okhttp3:okhttp") {
+            version {
+                require("4.12.0")
             }
         }
 
         testImplementation("org.jetbrains.kotlin:kotlin-test-junit5")
         testImplementation("org.mockito:mockito-core:5.0.0")
+        // Transport tests: a local HTTP and HTTPS server, no TrustPin.
+        testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
+        testImplementation("com.squareup.okhttp3:okhttp-tls:4.12.0")
     }
 
     testOptions {

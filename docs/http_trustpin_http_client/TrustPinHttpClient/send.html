@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="X-UA-Compatible" content="IE=edge">
+  <meta name="viewport" content="width=device-width, height=device-height, initial-scale=1, user-scalable=no">
+  <meta name="description" content="API docs for the send method from the TrustPinHttpClient class, for the Dart programming language.">
+  <title>send method - TrustPinHttpClient class - trustpin_http_client library - Dart API</title>
+
+
+  
+  <link rel="preconnect" href="https://fonts.gstatic.com">
+  <link href="https://fonts.googleapis.com/css2?family=Roboto+Mono:ital,wght@0,300;0,400;0,500;0,700;1,400&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400,0,0" rel="stylesheet">
+  
+  <link rel="stylesheet" href="../../static-assets/github.css?v1">
+  <link rel="stylesheet" href="../../static-assets/styles.css?v1">
+  <link rel="icon" href="../../static-assets/favicon.png?v1">
+  
+</head>
+
+<body data-base-href="../../" data-using-base-href="false" class="light-theme">
+<div id="overlay-under-drawer"></div>
+<header id="title">
+  <span id="sidenav-left-toggle" class="material-symbols-outlined" role="button" tabindex="0">menu</span>
+  <ol class="breadcrumbs gt-separated dark hidden-xs">
+    <li><a href="../../index.html">trustpin_sdk</a></li>
+    <li><a href="../../http_trustpin_http_client/">http&#47;trustpin_http_client.dart</a></li>
+    <li><a href="../../http_trustpin_http_client/TrustPinHttpClient-class.html">TrustPinHttpClient</a></li>
+    <li class="self-crumb">send method</li>
+  </ol>
+  <div class="self-name">send</div>
+  <form class="search navbar-right" role="search">
+    <input type="text" id="search-box" autocomplete="off" disabled class="form-control typeahead" placeholder="Loading search...">
+  </form>
+  <button class="toggle" id="theme-button" title="Toggle between light and dark mode" aria-label="Light and dark mode toggle">
+    <span id="dark-theme-button" class="material-symbols-outlined" aria-hidden="true">
+      dark_mode
+    </span>
+    <span id="light-theme-button" class="material-symbols-outlined" aria-hidden="true">
+      light_mode
+    </span>
+  </button>
+</header>
+<main>
+<div
+    id="dartdoc-main-content"
+    class="main-content"
+    data-above-sidebar="http_trustpin_http_client&#47;TrustPinHttpClient-class-sidebar.html"
+    data-below-sidebar="">
+    <div>
+<h1><span class="kind-method">send</span> method 
+</h1></div>
+
+    <section class="multi-line-signature">
+      
+  <div>
+    <ol class="annotation-list">
+        <li>@<a href="https://api.flutter.dev/flutter/dart-core/override-constant.html">override</a></li>
+    </ol>
+  </div>
+<span class="returntype"><a href="https://api.flutter.dev/flutter/dart-async/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="../../http_trustpin_http_client/TrustPinStreamedResponse-class.html">TrustPinStreamedResponse</a></span>&gt;</span></span>
+<span class="name ">send</span>(<wbr><ol class="parameter-list single-line"> <li><span class="parameter" id="send-param-request"><span class="type-annotation"><a href="https://pub.dev/documentation/http/1.6.0/http/BaseRequest-class.html">BaseRequest</a></span> <span class="parameter-name">request</span></span></li>
+</ol>)
+
+      <div class="features"><span class="feature">override</span></div>
+
+    </section>
+    
+<section class="desc markdown">
+  <p>Sends an HTTP request and asynchronously returns the response.</p>
+<p>Implementers should call <a href="https://pub.dev/documentation/http/1.6.0/http/BaseRequest/finalize.html">BaseRequest.finalize</a> to get the body of the
+request as a <a href="https://pub.dev/documentation/http/1.6.0/http/ByteStream-class.html">ByteStream</a>. They shouldn't make any assumptions about the
+state of the stream; it could have data written to it asynchronously at a
+later point, or it could already be closed when it's returned. Any
+internal HTTP errors should be wrapped as <a href="https://pub.dev/documentation/http/1.6.0/http/ClientException-class.html">ClientException</a>s.</p>
+</section>
+
+
+    
+<section class="summary source-code" id="source">
+  <h2><span>Implementation</span></h2>
+  <pre class="language-dart"><code class="language-dart">@override
+Future&lt;TrustPinStreamedResponse&gt; send(http.BaseRequest request) async {
+  if (_closed) {
+    throw http.ClientException(
+      &#39;HTTP request failed. Client is already closed.&#39;,
+      request.url,
+    );
+  }
+  final bodyStream = request.finalize();
+  final headers = &lt;String&gt;[
+    for (final entry in request.headers.entries) ...[entry.key, entry.value],
+  ];
+
+  &#47;&#47; http.Request holds its body: sent inline up to 4 MiB. Anything else
+  &#47;&#47; (StreamedRequest, MultipartRequest) is streamed, except for methods
+  &#47;&#47; that carry no body.
+  final method = request.method.toUpperCase();
+  Uint8List? inline;
+  var streamed = false;
+  if (request is http.Request &amp;&amp;
+      request.bodyBytes.length &lt;= inlineBodyLimit) {
+    inline = request.bodyBytes;
+    bodyStream.listen(null).cancel();
+  } else if (method == &#39;GET&#39; || method == &#39;HEAD&#39;) {
+    inline = await bodyStream.toBytes();
+  } else {
+    streamed = true;
+    &#47;&#47; A known length (MultipartRequest computes one) is declared, as
+    &#47;&#47; IOClient does; the native client then sends that many bytes.
+    final length = request.contentLength;
+    if (length != null &amp;&amp;
+        !request.headers.keys
+            .any((k) =&gt; k.toLowerCase() == &#39;content-length&#39;)) {
+      headers.addAll([&#39;content-length&#39;, &#39;$length&#39;]);
+    }
+  }
+
+  final TransportExchange exchange;
+  try {
+    exchange = await _channel.start(
+      instanceId: _instanceId,
+      method: request.method,
+      url: request.url,
+      headers: headers,
+      body: inline == null || inline.isEmpty ? null : inline,
+      streamed: streamed,
+      followRedirects: request.followRedirects,
+      maxRedirects: request.maxRedirects,
+    );
+  } on TransportFailure catch (failure) {
+    throw _map(failure, request.url);
+  }
+  if (_closed) {
+    exchange.cancel();
+    throw http.RequestAbortedException(request.url);
+  }
+  final tracked = WeakReference(exchange);
+  _inFlight
+    ..removeWhere((e) =&gt; e.target == null)
+    ..add(tracked);
+  unawaited(exchange.done.whenComplete(() =&gt; _inFlight.remove(tracked)));
+
+  if (request case http.Abortable(:final abortTrigger?)) {
+    unawaited(abortTrigger.whenComplete(exchange.cancel));
+  }
+  if (streamed) unawaited(exchange.sendBody(bodyStream).catchError((_) {}));
+
+  final TransportHead head;
+  try {
+    head = await exchange.head;
+  } on TransportFailure catch (failure) {
+    throw _map(failure, request.url);
+  } catch (e) {
+    &#47;&#47; An error of the request&#39;s own body stream.
+    throw http.ClientException(&#39;$e&#39;, request.url);
+  }
+
+  final responseHeaders = &lt;String, String&gt;{};
+  for (var i = 0; i &lt; head.headers.length; i += 2) {
+    final name = head.headers[i].toLowerCase();
+    final value = head.headers[i + 1];
+    final existing = responseHeaders[name];
+    responseHeaders[name] = existing == null ? value : &#39;$existing,$value&#39;;
+  }
+
+  final url = request.url;
+  final stream = exchange.body.handleError(
+    (Object e) =&gt; throw e is TransportFailure ? _map(e, url) : e,
+  );
+  return TrustPinStreamedResponse(
+    http.ByteStream(stream),
+    head.status,
+    url: head.url,
+    contentLength: head.contentLength,
+    request: request,
+    headers: responseHeaders,
+    isRedirect: _isRedirect(method, head.status),
+    reasonPhrase: head.reason,
+  );
+}</code></pre>
+</section>
+
+
+  </div> <!-- /.main-content -->
+  <div id="dartdoc-sidebar-left" class="sidebar sidebar-offcanvas-left">
+    <!-- The search input and breadcrumbs below are only responsively visible at low resolutions. -->
+<header id="header-search-sidebar" class="hidden-l">
+  <form class="search-sidebar" role="search">
+    <input type="text" id="search-sidebar" autocomplete="off" disabled class="form-control typeahead" placeholder="Loading search...">
+  </form>
+</header>
+<ol class="breadcrumbs gt-separated dark hidden-l" id="sidebar-nav">
+    <li><a href="../../index.html">trustpin_sdk</a></li>
+    <li><a href="../../http_trustpin_http_client/">trustpin_http_client</a></li>
+    <li><a href="../../http_trustpin_http_client/TrustPinHttpClient-class.html">TrustPinHttpClient</a></li>
+    <li class="self-crumb">send method</li>
+</ol>
+
+    <h5>TrustPinHttpClient class</h5>
+    <div id="dartdoc-sidebar-left-content"></div>
+  </div><!--/.sidebar-offcanvas-->
+  <div id="dartdoc-sidebar-right" class="sidebar sidebar-offcanvas-right">
+</div><!--/.sidebar-offcanvas-->
+</main>
+<footer>
+  <span class="no-break">
+    trustpin_sdk
+      8.0.0
+  </span>
+  
+</footer>
+
+
+<script src="../../static-assets/highlight.pack.js?v1"></script>
+<script src="../../static-assets/docs.dart.js"></script>
+
+</body>
+</html>
+

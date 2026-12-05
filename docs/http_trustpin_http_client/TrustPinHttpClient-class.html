@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="X-UA-Compatible" content="IE=edge">
+  <meta name="viewport" content="width=device-width, height=device-height, initial-scale=1, user-scalable=no">
+  <meta name="description" content="API docs for the TrustPinHttpClient class from the trustpin_http_client library, for the Dart programming language.">
+  <title>TrustPinHttpClient class - trustpin_http_client library - Dart API</title>
+
+
+  
+  <link rel="preconnect" href="https://fonts.gstatic.com">
+  <link href="https://fonts.googleapis.com/css2?family=Roboto+Mono:ital,wght@0,300;0,400;0,500;0,700;1,400&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400,0,0" rel="stylesheet">
+  
+  <link rel="stylesheet" href="../static-assets/github.css?v1">
+  <link rel="stylesheet" href="../static-assets/styles.css?v1">
+  <link rel="icon" href="../static-assets/favicon.png?v1">
+  
+</head>
+
+<body data-base-href="../" data-using-base-href="false" class="light-theme">
+<div id="overlay-under-drawer"></div>
+<header id="title">
+  <span id="sidenav-left-toggle" class="material-symbols-outlined" role="button" tabindex="0">menu</span>
+  <ol class="breadcrumbs gt-separated dark hidden-xs">
+    <li><a href="../index.html">trustpin_sdk</a></li>
+    <li><a href="../http_trustpin_http_client/">http&#47;trustpin_http_client.dart</a></li>
+    <li class="self-crumb">TrustPinHttpClient class</li>
+  </ol>
+  <div class="self-name">TrustPinHttpClient</div>
+  <form class="search navbar-right" role="search">
+    <input type="text" id="search-box" autocomplete="off" disabled class="form-control typeahead" placeholder="Loading search...">
+  </form>
+  <button class="toggle" id="theme-button" title="Toggle between light and dark mode" aria-label="Light and dark mode toggle">
+    <span id="dark-theme-button" class="material-symbols-outlined" aria-hidden="true">
+      dark_mode
+    </span>
+    <span id="light-theme-button" class="material-symbols-outlined" aria-hidden="true">
+      light_mode
+    </span>
+  </button>
+</header>
+<main>
+<div
+    id="dartdoc-main-content"
+    class="main-content"
+    data-above-sidebar="http_trustpin_http_client&#47;http_trustpin_http_client-library-sidebar.html"
+    data-below-sidebar="http_trustpin_http_client&#47;TrustPinHttpClient-class-sidebar.html">
+    <div>
+<h1><span class="kind-class">TrustPinHttpClient</span> class 
+ 
+</h1></div>
+
+    
+<section class="desc markdown">
+  <p>An <code>http</code> client whose requests are sent by the platform's HTTP client,
+pinned by TrustPin in the TLS handshake of every connection.</p>
+<pre class="language-dart"><code class="language-dart">final client = TrustPinHttpClient(instance: TrustPin.instance('payments'));
+final response = await client.get(Uri.parse('https://api.example.com/'));
+</code></pre>
+<p>On Android the request goes through OkHttp with TrustPin's <code>trustPin()</code>;
+on iOS and macOS through a <code>URLSession</code> with TrustPin's delegate. Each
+TrustPin instance has its own native client and connections. Call
+<a href="../trustpin_sdk/TrustPin/setup.html">TrustPin.setup</a> on the instance before sending requests.</p>
+<ul>
+<li><strong>Pinning.</strong> Every <code>https</code> connection, including each redirect hop, is
+validated by the instance during its handshake. A refused server fails
+the request with a <a href="../trustpin_exception/TrustPinException-class.html">TrustPinException</a> (<code>isPinsMismatch</code>,
+<code>isPlatformTrustFailed</code>, <code>isHandshakeRejected</code>, ...). Nothing is sent to
+a refused server.</li>
+<li><strong>Redirects</strong> are followed by the native client (<code>followRedirects</code>,
+<code>maxRedirects</code>). A redirect from <code>https</code> to <code>http</code> is refused with
+<code>TrustPinException.isInsecureRedirect</code> before anything is sent to the
+<code>http</code> URL. <code>Authorization</code> and <code>Cookie</code> are dropped on a hop to another
+origin.</li>
+<li><strong>Plain <code>http</code> URLs</strong> are carried without TLS and therefore without
+pinning, under App Transport Security or the Android cleartext policy.</li>
+<li><strong>Attestation.</strong> With <code>trustpin_attest</code>, requests carry the attestation
+headers of their own URL; each redirect hop gets its own. A header the
+request already carries is never replaced.</li>
+<li><strong>Proxy.</strong> The system proxy is used; pinning applies through it, so an
+intercepting debugging proxy is refused.</li>
+<li><strong>Not pinned:</strong> WebSockets and other <code>dart:io</code> sockets.</li>
+<li><strong>Limits.</strong> A connection already open to a host may carry further
+requests to that host after the pinning configuration changes; a
+connection is checked when it opens, and a long-lived response on it is
+not ended by a configuration change; a request already sent is not
+recalled.</li>
+<li><strong>Requests in flight.</strong> On Android an engine carries at most 128
+requests at a time: the slots are per engine, shared by all its
+isolates and clients. A request whose response body is neither read to
+its end nor cancelled keeps its slot until Dart garbage-collects the
+response, which then cancels it; read or cancel every response to free
+it at once. Beyond the cap, a request fails at once with an
+<a href="https://pub.dev/documentation/http/1.6.0/http/ClientException-class.html">http.ClientException</a> (native code <code>TOO_MANY_REQUESTS</code>); it is not
+queued, so the app can retry it when one ends.</li>
+<li><strong>Reason phrase.</strong> On iOS and macOS, <a href="https://pub.dev/documentation/http/1.6.0/http/BaseResponse/reasonPhrase.html">http.BaseResponse.reasonPhrase</a>
+is the standard phrase of the IANA HTTP Status Code Registry for the
+status code (RFC 9110 and the other RFCs the registry lists; empty for
+a code the registry does not assign), not the server's: URLSession does
+not expose it. On Android it is the server's (empty on HTTP/2).</li>
+<li><strong>Background isolates.</strong> A client works in a background isolate once
+the isolate has called
+<code>BackgroundIsolateBinaryMessenger.ensureInitialized</code> with the root
+isolate's <code>RootIsolateToken</code>. Each isolate has its own requests; none
+can read or cancel another's.</li>
+</ul>
+<p>Requests implementing <a href="https://pub.dev/documentation/http/1.6.0/http/Abortable-class.html">http.Abortable</a> are supported; aborting, closing
+the client, or cancelling the response stream subscription cancels the
+native request. There are no timeouts of the transport's own.</p>
+</section>
+
+
+    <section>
+      <dl class="dl-horizontal">
+        
+  <dt>Inheritance</dt>
+  <dd>
+    <ul class="gt-separated dark clazz-relationships">
+      <li><a href="https://api.flutter.dev/flutter/dart-core/Object-class.html">Object</a></li>
+        <li><a href="https://pub.dev/documentation/http/1.6.0/http/BaseClient-class.html">BaseClient</a></li>
+      <li>TrustPinHttpClient</li>
+    </ul>
+  </dd>
+
+        
+        
+
+
+        
+        
+
+
+      </dl>
+    </section>
+
+    
+  <section class="summary offset-anchor" id="constructors">
+    <h2>Constructors</h2>
+    <dl class="constructor-summary-list">
+        <dt id="TrustPinHttpClient.new" class="callable">
+          <span class="name"><a href="../http_trustpin_http_client/TrustPinHttpClient/TrustPinHttpClient.html">TrustPinHttpClient</a></span><span class="signature">({<span class="parameter" id="param-instance"><span class="type-annotation"><a href="../trustpin_sdk/TrustPin-class.html">TrustPin</a>?</span> <span class="parameter-name">instance</span></span>})</span>
+        </dt>
+        <dd>
+          A client sending through the native client of <code>instance</code>
+(<a href="../trustpin_sdk/TrustPin/shared.html">TrustPin.shared</a> when null).
+        </dd>
+        <dt id="TrustPinHttpClient.create" class="callable">
+          <span class="name"><a href="../http_trustpin_http_client/TrustPinHttpClient/TrustPinHttpClient.create.html">TrustPinHttpClient.create</a></span><span class="signature">({<span class="parameter" id="create-param-instance"><span class="type-annotation"><a href="../trustpin_sdk/TrustPin-class.html">TrustPin</a>?</span> <span class="parameter-name">instance</span></span>})</span>
+        </dt>
+        <dd>
+          Same as <a href="../http_trustpin_http_client/TrustPinHttpClient/TrustPinHttpClient.html">TrustPinHttpClient.new</a>.
+            <div class="constructor-modifier features">factory</div>
+        </dd>
+    </dl>
+  </section>
+    
+  <section
+      class="summary offset-anchor inherited"
+      id="instance-properties">
+    <h2>Properties</h2>
+    <dl class="properties">
+        <dt id="hashCode" class="property inherited">
+  <span class="name"><a href="https://api.flutter.dev/flutter/dart-core/Object/hashCode.html">hashCode</a></span>
+  <span class="signature">&#8594; <a href="https://api.flutter.dev/flutter/dart-core/int-class.html">int</a></span>
+  
+
+</dt>
+<dd class="inherited">
+  The hash code for this object.
+  <div class="features"><span class="feature">no setter</span><span class="feature">inherited</span></div>
+
+</dd>
+
+        <dt id="runtimeType" class="property inherited">
+  <span class="name"><a href="https://api.flutter.dev/flutter/dart-core/Object/runtimeType.html">runtimeType</a></span>
+  <span class="signature">&#8594; <a href="https://api.flutter.dev/flutter/dart-core/Type-class.html">Type</a></span>
+  
+
+</dt>
+<dd class="inherited">
+  A representation of the runtime type of the object.
+  <div class="features"><span class="feature">no setter</span><span class="feature">inherited</span></div>
+
+</dd>
+
+    </dl>
+  </section>
+
+    
+  <section
+      class="summary offset-anchor"
+      id="instance-methods">
+    <h2>Methods</h2>
+    <dl class="callables">
+        <dt id="close" class="callable">
+  <span class="name"><a href="../http_trustpin_http_client/TrustPinHttpClient/close.html">close</a></span><span class="signature">(<wbr>)
+    <span class="returntype parameter">&#8594; void</span>
+  </span>
+  
+
+</dt>
+<dd>
+  Cancels this client's requests in flight; other clients are not
+affected. Later <a href="../http_trustpin_http_client/TrustPinHttpClient/send.html">send</a> calls fail.
+  <div class="features"><span class="feature">override</span></div>
+
+</dd>
+
+        <dt id="delete" class="callable inherited">
+  <span class="name"><a href="https://pub.dev/documentation/http/1.6.0/http/BaseClient/delete.html">delete</a></span><span class="signature">(<wbr><span class="parameter" id="delete-param-url"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/Uri-class.html">Uri</a></span> <span class="parameter-name">url</span>, {</span><span class="parameter" id="delete-param-headers"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/Map-class.html">Map</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://api.flutter.dev/flutter/dart-core/String-class.html">String</a></span>, <span class="type-parameter"><a href="https://api.flutter.dev/flutter/dart-core/String-class.html">String</a></span>&gt;</span>?</span> <span class="parameter-name">headers</span>, </span><span class="parameter" id="delete-param-body"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/Object-class.html">Object</a>?</span> <span class="parameter-name">body</span>, </span><span class="parameter" id="delete-param-encoding"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-convert/Encoding-class.html">Encoding</a>?</span> <span class="parameter-name">encoding</span></span>})
+    <span class="returntype parameter">&#8594; <a href="https://api.flutter.dev/flutter/dart-async/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://pub.dev/documentation/http/1.6.0/http/Response-class.html">Response</a></span>&gt;</span></span>
+  </span>
+  
+
+</dt>
+<dd class="inherited">
+  Sends an HTTP DELETE request with the given headers to the given URL.
+  <div class="features"><span class="feature">inherited</span></div>
+
+</dd>
+
+        <dt id="get" class="callable inherited">
+  <span class="name"><a href="https://pub.dev/documentation/http/1.6.0/http/BaseClient/get.html">get</a></span><span class="signature">(<wbr><span class="parameter" id="get-param-url"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/Uri-class.html">Uri</a></span> <span class="parameter-name">url</span>, {</span><span class="parameter" id="get-param-headers"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/Map-class.html">Map</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://api.flutter.dev/flutter/dart-core/String-class.html">String</a></span>, <span class="type-parameter"><a href="https://api.flutter.dev/flutter/dart-core/String-class.html">String</a></span>&gt;</span>?</span> <span class="parameter-name">headers</span></span>})
+    <span class="returntype parameter">&#8594; <a href="https://api.flutter.dev/flutter/dart-async/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://pub.dev/documentation/http/1.6.0/http/Response-class.html">Response</a></span>&gt;</span></span>
+  </span>
+  
+
+</dt>
+<dd class="inherited">
+  Sends an HTTP GET request with the given headers to the given URL.
+  <div class="features"><span class="feature">inherited</span></div>
+
+</dd>
+
+        <dt id="head" class="callable inherited">
+  <span class="name"><a href="https://pub.dev/documentation/http/1.6.0/http/BaseClient/head.html">head</a></span><span class="signature">(<wbr><span class="parameter" id="head-param-url"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/Uri-class.html">Uri</a></span> <span class="parameter-name">url</span>, {</span><span class="parameter" id="head-param-headers"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/Map-class.html">Map</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://api.flutter.dev/flutter/dart-core/String-class.html">String</a></span>, <span class="type-parameter"><a href="https://api.flutter.dev/flutter/dart-core/String-class.html">String</a></span>&gt;</span>?</span> <span class="parameter-name">headers</span></span>})
+    <span class="returntype parameter">&#8594; <a href="https://api.flutter.dev/flutter/dart-async/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://pub.dev/documentation/http/1.6.0/http/Response-class.html">Response</a></span>&gt;</span></span>
+  </span>
+  
+
+</dt>
+<dd class="inherited">
+  Sends an HTTP HEAD request with the given headers to the given URL.
+  <div class="features"><span class="feature">inherited</span></div>
+
+</dd>
+
+        <dt id="noSuchMethod" class="callable inherited">
+  <span class="name"><a href="https://api.flutter.dev/flutter/dart-core/Object/noSuchMethod.html">noSuchMethod</a></span><span class="signature">(<wbr><span class="parameter" id="noSuchMethod-param-invocation"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/Invocation-class.html">Invocation</a></span> <span class="parameter-name">invocation</span></span>)
+    <span class="returntype parameter">&#8594; dynamic</span>
+  </span>
+  
+
+</dt>
+<dd class="inherited">
+  Invoked when a nonexistent method or property is accessed.
+  <div class="features"><span class="feature">inherited</span></div>
+
+</dd>
+
+        <dt id="patch" class="callable inherited">
+  <span class="name"><a href="https://pub.dev/documentation/http/1.6.0/http/BaseClient/patch.html">patch</a></span><span class="signature">(<wbr><span class="parameter" id="patch-param-url"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/Uri-class.html">Uri</a></span> <span class="parameter-name">url</span>, {</span><span class="parameter" id="patch-param-headers"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/Map-class.html">Map</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://api.flutter.dev/flutter/dart-core/String-class.html">String</a></span>, <span class="type-parameter"><a href="https://api.flutter.dev/flutter/dart-core/String-class.html">String</a></span>&gt;</span>?</span> <span class="parameter-name">headers</span>, </span><span class="parameter" id="patch-param-body"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/Object-class.html">Object</a>?</span> <span class="parameter-name">body</span>, </span><span class="parameter" id="patch-param-encoding"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-convert/Encoding-class.html">Encoding</a>?</span> <span class="parameter-name">encoding</span></span>})
+    <span class="returntype parameter">&#8594; <a href="https://api.flutter.dev/flutter/dart-async/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://pub.dev/documentation/http/1.6.0/http/Response-class.html">Response</a></span>&gt;</span></span>
+  </span>
+  
+
+</dt>
+<dd class="inherited">
+  Sends an HTTP PATCH request with the given headers and body to the given
+URL.
+  <div class="features"><span class="feature">inherited</span></div>
+
+</dd>
+
+        <dt id="post" class="callable inherited">
+  <span class="name"><a href="https://pub.dev/documentation/http/1.6.0/http/BaseClient/post.html">post</a></span><span class="signature">(<wbr><span class="parameter" id="post-param-url"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/Uri-class.html">Uri</a></span> <span class="parameter-name">url</span>, {</span><span class="parameter" id="post-param-headers"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/Map-class.html">Map</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://api.flutter.dev/flutter/dart-core/String-class.html">String</a></span>, <span class="type-parameter"><a href="https://api.flutter.dev/flutter/dart-core/String-class.html">String</a></span>&gt;</span>?</span> <span class="parameter-name">headers</span>, </span><span class="parameter" id="post-param-body"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/Object-class.html">Object</a>?</span> <span class="parameter-name">body</span>, </span><span class="parameter" id="post-param-encoding"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-convert/Encoding-class.html">Encoding</a>?</span> <span class="parameter-name">encoding</span></span>})
+    <span class="returntype parameter">&#8594; <a href="https://api.flutter.dev/flutter/dart-async/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://pub.dev/documentation/http/1.6.0/http/Response-class.html">Response</a></span>&gt;</span></span>
+  </span>
+  
+
+</dt>
+<dd class="inherited">
+  Sends an HTTP POST request with the given headers and body to the given
+URL.
+  <div class="features"><span class="feature">inherited</span></div>
+
+</dd>
+
+        <dt id="put" class="callable inherited">
+  <span class="name"><a href="https://pub.dev/documentation/http/1.6.0/http/BaseClient/put.html">put</a></span><span class="signature">(<wbr><span class="parameter" id="put-param-url"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/Uri-class.html">Uri</a></span> <span class="parameter-name">url</span>, {</span><span class="parameter" id="put-param-headers"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/Map-class.html">Map</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://api.flutter.dev/flutter/dart-core/String-class.html">String</a></span>, <span class="type-parameter"><a href="https://api.flutter.dev/flutter/dart-core/String-class.html">String</a></span>&gt;</span>?</span> <span class="parameter-name">headers</span>, </span><span class="parameter" id="put-param-body"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/Object-class.html">Object</a>?</span> <span class="parameter-name">body</span>, </span><span class="parameter" id="put-param-encoding"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-convert/Encoding-class.html">Encoding</a>?</span> <span class="parameter-name">encoding</span></span>})
+    <span class="returntype parameter">&#8594; <a href="https://api.flutter.dev/flutter/dart-async/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://pub.dev/documentation/http/1.6.0/http/Response-class.html">Response</a></span>&gt;</span></span>
+  </span>
+  
+
+</dt>
+<dd class="inherited">
+  Sends an HTTP PUT request with the given headers and body to the given
+URL.
+  <div class="features"><span class="feature">inherited</span></div>
+
+</dd>
+
+        <dt id="read" class="callable inherited">
+  <span class="name"><a href="https://pub.dev/documentation/http/1.6.0/http/BaseClient/read.html">read</a></span><span class="signature">(<wbr><span class="parameter" id="read-param-url"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/Uri-class.html">Uri</a></span> <span class="parameter-name">url</span>, {</span><span class="parameter" id="read-param-headers"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/Map-class.html">Map</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://api.flutter.dev/flutter/dart-core/String-class.html">String</a></span>, <span class="type-parameter"><a href="https://api.flutter.dev/flutter/dart-core/String-class.html">String</a></span>&gt;</span>?</span> <span class="parameter-name">headers</span></span>})
+    <span class="returntype parameter">&#8594; <a href="https://api.flutter.dev/flutter/dart-async/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://api.flutter.dev/flutter/dart-core/String-class.html">String</a></span>&gt;</span></span>
+  </span>
+  
+
+</dt>
+<dd class="inherited">
+  Sends an HTTP GET request with the given headers to the given URL and
+returns a Future that completes to the body of the response as a String.
+  <div class="features"><span class="feature">inherited</span></div>
+
+</dd>
+
+        <dt id="readBytes" class="callable inherited">
+  <span class="name"><a href="https://pub.dev/documentation/http/1.6.0/http/BaseClient/readBytes.html">readBytes</a></span><span class="signature">(<wbr><span class="parameter" id="readBytes-param-url"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/Uri-class.html">Uri</a></span> <span class="parameter-name">url</span>, {</span><span class="parameter" id="readBytes-param-headers"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/Map-class.html">Map</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://api.flutter.dev/flutter/dart-core/String-class.html">String</a></span>, <span class="type-parameter"><a href="https://api.flutter.dev/flutter/dart-core/String-class.html">String</a></span>&gt;</span>?</span> <span class="parameter-name">headers</span></span>})
+    <span class="returntype parameter">&#8594; <a href="https://api.flutter.dev/flutter/dart-async/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://api.flutter.dev/flutter/dart-typed_data/Uint8List-class.html">Uint8List</a></span>&gt;</span></span>
+  </span>
+  
+
+</dt>
+<dd class="inherited">
+  Sends an HTTP GET request with the given headers to the given URL and
+returns a Future that completes to the body of the response as a list of
+bytes.
+  <div class="features"><span class="feature">inherited</span></div>
+
+</dd>
+
+        <dt id="send" class="callable">
+  <span class="name"><a href="../http_trustpin_http_client/TrustPinHttpClient/send.html">send</a></span><span class="signature">(<wbr><span class="parameter" id="send-param-request"><span class="type-annotation"><a href="https://pub.dev/documentation/http/1.6.0/http/BaseRequest-class.html">BaseRequest</a></span> <span class="parameter-name">request</span></span>)
+    <span class="returntype parameter">&#8594; <a href="https://api.flutter.dev/flutter/dart-async/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="../http_trustpin_http_client/TrustPinStreamedResponse-class.html">TrustPinStreamedResponse</a></span>&gt;</span></span>
+  </span>
+  
+
+</dt>
+<dd>
+  Sends an HTTP request and asynchronously returns the response.
+  <div class="features"><span class="feature">override</span></div>
+
+</dd>
+
+        <dt id="toString" class="callable inherited">
+  <span class="name"><a href="https://api.flutter.dev/flutter/dart-core/Object/toString.html">toString</a></span><span class="signature">(<wbr>)
+    <span class="returntype parameter">&#8594; <a href="https://api.flutter.dev/flutter/dart-core/String-class.html">String</a></span>
+  </span>
+  
+
+</dt>
+<dd class="inherited">
+  A string representation of this object.
+  <div class="features"><span class="feature">inherited</span></div>
+
+</dd>
+
+    </dl>
+  </section>
+    
+  <section
+      class="summary offset-anchor inherited"
+      id="operators">
+    <h2>Operators</h2>
+    <dl class="callables">
+        <dt id="operator ==" class="callable inherited">
+  <span class="name"><a href="https://api.flutter.dev/flutter/dart-core/Object/operator_equals.html">operator ==</a></span><span class="signature">(<wbr><span class="parameter" id="==-param-other"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/Object-class.html">Object</a></span> <span class="parameter-name">other</span></span>)
+    <span class="returntype parameter">&#8594; <a href="https://api.flutter.dev/flutter/dart-core/bool-class.html">bool</a></span>
+  </span>
+  
+
+</dt>
+<dd class="inherited">
+  The equality operator.
+  <div class="features"><span class="feature">inherited</span></div>
+
+</dd>
+
+    </dl>
+  </section>
+    
+    
+    
+
+  </div> <!-- /.main-content -->
+  <div id="dartdoc-sidebar-left" class="sidebar sidebar-offcanvas-left">
+    <!-- The search input and breadcrumbs below are only responsively visible at low resolutions. -->
+<header id="header-search-sidebar" class="hidden-l">
+  <form class="search-sidebar" role="search">
+    <input type="text" id="search-sidebar" autocomplete="off" disabled class="form-control typeahead" placeholder="Loading search...">
+  </form>
+</header>
+<ol class="breadcrumbs gt-separated dark hidden-l" id="sidebar-nav">
+    <li><a href="../index.html">trustpin_sdk</a></li>
+    <li><a href="../http_trustpin_http_client/">trustpin_http_client</a></li>
+    <li class="self-crumb">TrustPinHttpClient class</li>
+</ol>
+
+    <h5>trustpin_http_client library</h5>
+    <div id="dartdoc-sidebar-left-content"></div>
+  </div>
+  <div id="dartdoc-sidebar-right" class="sidebar sidebar-offcanvas-right">
+  </div><!--/.sidebar-offcanvas-->
+</main>
+<footer>
+  <span class="no-break">
+    trustpin_sdk
+      8.0.0
+  </span>
+  
+</footer>
+
+
+<script src="../static-assets/highlight.pack.js?v1"></script>
+<script src="../static-assets/docs.dart.js"></script>
+
+</body>
+</html>
+

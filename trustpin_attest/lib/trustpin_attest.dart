@@ -39,7 +39,7 @@ export 'trustpin_attest_state.dart';
 ///
 /// ## Sending the header
 ///
-/// [TrustPinHttpClient] and [TrustPinDioInterceptor] from `trustpin_sdk` add
+/// [TrustPinHttpClient] and [TrustPinDioAdapter] from `trustpin_sdk` add
 /// the header automatically to HTTPS requests for the attested hosts. For
 /// other clients use [attestationHeaders], and [getToken] for non-HTTP
 /// transports. For a sensitive operation, add [assertionHeaders] as well.

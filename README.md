@@ -13,11 +13,14 @@ A comprehensive Flutter plugin for **[TrustPin](https://trustpin.cloud)** SSL ce
 
 - [Features](#features)
 - [Installation](#installation)
+- [Migrating to 8.0.0](#migrating-to-800)
 - [Platform Setup](#platform-setup)
 - [Quick Start](#quick-start)
+- [Pinned HTTP Clients](#pinned-http-clients)
 - [Advanced Usage](#advanced-usage)
 - [API Reference](#api-reference)
 - [Error Handling](#error-handling)
+- [Troubleshooting](#troubleshooting)
 - [Example App](#example-app)
 
 ## Features
@@ -26,9 +29,10 @@ A comprehensive Flutter plugin for **[TrustPin](https://trustpin.cloud)** SSL ce
 - **Signed Configuration**: Cryptographically signed pinning configurations
 - **Cross-platform Support**: Native implementations for iOS (Swift), Android (Kotlin), and macOS (Swift)
 - **Flexible Pinning Modes**: Support for strict (production) and permissive (development) validation modes
-- **Certificate Fetching**: Built-in `fetchCertificate` for OS-level TLS validation and leaf certificate extraction
-- **HTTP Client Integration**: Built-in interceptors for Dio and the http package
-- **App Attestation**: With the companion [`trustpin_attest`](trustpin_attest/README.md) package, the same interceptors add a `TrustPin-Attestation` token proving the request comes from your genuine app on a genuine device
+- **Pinned HTTP Clients**: `TrustPinHttpClient` (package:http) and `TrustPinDioAdapter` (Dio) send each request through the platform's HTTP client, pinned by TrustPin in the TLS handshake of every connection, redirect hops included (see [Pinned HTTP Clients](#pinned-http-clients))
+- **Connection Validation**: `validateConnection` connects to a host and runs the platform's trust evaluation, the host name check and the pin check in one native call, and returns how the server was accepted
+- **Verification Outcomes**: every verification reports whether the server was accepted, which kind of pin matched and whether the domain's certificate authority policy matched
+- **App Attestation**: With the companion [`trustpin_attest`](trustpin_attest/README.md) package, the pinned clients add a `TrustPin-Attestation` token proving the request comes from your genuine app on a genuine device
 - **Multiple Instances**: Use `TrustPin.shared` for single-project apps, or `TrustPin.instance('id')` for libraries and multi-tenant setups
 - **Comprehensive Error Handling**: Detailed error types with programmatic checking capabilities
 - **Configurable Logging**: Multiple log levels for debugging, monitoring, and production use
@@ -40,7 +44,7 @@ Add TrustPin SDK to your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  trustpin_sdk: ^7.1.1
+  trustpin_sdk: ^8.0.0
 ```
 
 Then install the package:
@@ -50,28 +54,128 @@ flutter pub get
 ```
 
 > **Flutter 3.44.0 or later; iOS and macOS through Swift Package Manager
-> only.** From 7.1.0 the plugin ships no podspec. Flutter 3.44 is the first
+> only.** Flutter 3.44 is the first
 > stable release with Swift Package Manager on by default; if you turned it
 > off, turn it back on:
 > ```bash
 > flutter config --enable-swift-package-manager
 > ```
 
+## Migrating to 8.0.0
+
+8.0.0 requires the TrustPin native SDKs 8.0.x, and `trustpin_attest` 8.0.x
+with it. Going back from 8.0.0 to a 7.x release of this package is not
+supported.
+
+**Code changes**
+
+- **The HTTP integrations pin the request's own connection.**
+  `TrustPinHttpClient` and the new `TrustPinDioAdapter` send each request
+  through the platform's HTTP client, and TrustPin verifies the server in the
+  TLS handshake of every connection, each redirect hop included. In 7.x,
+  `TrustPinHttpClient` and `TrustPinDioInterceptor` checked the server on a
+  separate connection and sent the request on Dart's own connection, which
+  TrustPin did not check.
+  - `TrustPinDioInterceptor` is removed. Remove it from `dio.interceptors`
+    and set `dio.httpClientAdapter = TrustPinDioAdapter()` instead.
+    `TrustPinDioAdapter` replaces Dio's own adapter, so settings made on that
+    adapter (`IOHttpClientAdapter.createHttpClient`, `validateCertificate`)
+    no longer apply.
+  - `TrustPinHttpClient` no longer wraps another client:
+    `TrustPinHttpClient(http.Client())` does not compile. Use
+    `TrustPinHttpClient()` or `TrustPinHttpClient(instance: pin)`;
+    `TrustPinHttpClient.create()` still works. Settings of the client you
+    wrapped no longer apply.
+  - Requests behave like the platform's HTTP client in a few points: the
+    system proxy, redirects, cookies and the reason phrase. See
+    [Behaviour of requests](#behaviour-of-requests).
+- **`verify` and `fetchCertificate` are removed, with no replacement.** A
+  single certificate cannot show that the system trusts the server. To check
+  a server, call `validateConnection`; to protect a request, send it through
+  `TrustPinHttpClient` or `TrustPinDioAdapter`.
+- **`validateConnection` returns how the server was accepted**
+  (`TrustPinVerificationOutcome`) instead of nothing. Code that ignores the
+  value needs no change.
+- **`validateConnection` takes the host only, in ASCII form**, or an IP
+  address. A value with a scheme, a path, a port, user information or
+  whitespace is refused with `INVALID_ARGUMENTS` before any connection is
+  made; nothing is trimmed or rewritten. Pass the port as `port:`, and an
+  internationalized name in its `xn--` form.
+- **`validateConnection`'s `timeout` bounds the whole call.** Without one,
+  30 seconds apply; a given value is kept between 10 and 120 seconds, so a
+  value under 10 seconds waits 10 seconds. A timeout throws
+  `FETCH_CERTIFICATE_TIMEOUT`, the code `awaitConfiguration` and a request
+  that waited for the configuration also use. The name is kept from 7.x.
+- **New error codes.** `PLATFORM_TRUST_FAILED` (`isPlatformTrustFailed`): the
+  system does not trust the server, or its certificate is not valid for the
+  host. Treat it as a possible interception, not as a setup problem. The
+  pinned clients add `HANDSHAKE_REJECTED` (`isHandshakeRejected`) and
+  `INSECURE_REDIRECT` (`isInsecureRedirect`); see
+  [Error Handling](#error-handling). Code that switches over error codes needs
+  the new cases.
+- **macOS, and iPhone and iPad apps on a Mac:** the app must be signed with
+  the application identifier entitlement of its own App ID; an app with a
+  legacy App ID prefix lists
+  `$(AppIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)` first. Without it,
+  setup fails with `CONFIG_INTEGRITY_FAILED` and every pinned connection is
+  refused there. See [macOS Requirements](#macos-requirements).
+- **Android:** the plugin brings OkHttp 4.12.0 into the app; an app that
+  already uses a later OkHttp, 5.x included, keeps its version.
+
+**Behaviour changes**
+
+1. A configuration published for another project is refused
+   (`CONFIG_INTEGRITY_FAILED`).
+2. An [embedded configuration](#embedded-configuration) must be a copy of one
+   published for the project. A downloaded configuration older than it, or of
+   the same version with other content, is refused.
+3. A server that the system does not trust, or whose certificate is not valid
+   for the host, is refused in every mode, `permissive` included, and appears
+   in the validation events as `PLATFORM_TRUST_FAILED`.
+4. A server certificate must list the host among its subject alternative
+   names. A certificate that names the host only as its common name is
+   refused.
+5. A configuration that lists a domain twice fails verification
+   (`CONFIGURATION_VALIDATION_FAILED`).
+6. A configuration served from `configurationURL` must be the exact signed
+   file published for the project.
+7. Attested hosts are written in ASCII form (`trustpin_attest`).
+8. Certificate authority policies apply only where the platform supports
+   them: iOS and iPadOS 17.5 and later, macOS 27 and later, and Android 10 and
+   later. Elsewhere, iPhone and iPad apps on a Mac included, only the leaf
+   pins of a domain apply.
+9. The limits that apply to every pinned connection, described in
+   [What is pinned](#what-is-pinned): an open connection to a host may carry
+   further requests after a configuration change; a connection is checked
+   when it opens; a request already sent is not recalled. WebSockets and other
+   `dart:io` sockets are not pinned.
+
+**Additions that need no change**
+
+- `TrustPin.verificationOutcomes`: one event per verification, accepted or
+  refused, with the kind of pin that matched and the certificate authority
+  coverage. `TrustPin.validationEvents` is unchanged.
+- The pinned clients work in background isolates (see
+  [Behaviour of requests](#behaviour-of-requests)).
+
 ## Platform Setup
 
 ### iOS Requirements
 
 - **Minimum iOS Version**: 15.0+
-- **Xcode**: 16.3+
+- **Xcode**: 26.3+
 - **Swift**: 6.1+
-- **Native Dependencies**: TrustPinKit 7.1.x, through Swift Package Manager (CocoaPods isn't supported from 7.1.0)
+- **Native Dependencies**: TrustPinKit 8.0.x, through Swift Package Manager
+
+An iPhone or iPad app that also runs on a Mac with Apple silicon must be
+signed there as described under [macOS Requirements](#macos-requirements).
 
 ### macOS Requirements
 
 - **Minimum macOS Version**: 13.0+
-- **Xcode**: 16.3+
+- **Xcode**: 26.3+
 - **Swift**: 6.1+
-- **Native Dependencies**: TrustPinKit 7.1.x, through Swift Package Manager (CocoaPods isn't supported from 7.1.0)
+- **Native Dependencies**: TrustPinKit 8.0.x, through Swift Package Manager
 
 > Set `MACOSX_DEPLOYMENT_TARGET = 13.0` (or higher; `IPHONEOS_DEPLOYMENT_TARGET
 > = 15.0` on iOS) in your Xcode project's build settings. Flutter uses this
@@ -90,12 +194,26 @@ For sandboxed macOS apps, add the network client entitlement:
 <true/>
 ```
 
+**Signing.** On macOS the app must be signed with the application identifier
+entitlement of its own App ID, in every build configuration you run (Debug,
+Profile and Release). Select a development team for the Runner target in
+Xcode (**Signing & Capabilities**); automatic signing then signs with a
+provisioning profile that carries the entitlement. Developer ID apps can have
+the entitlement through a provisioning profile. An app with a legacy App ID
+prefix lists `$(AppIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)` first.
+
+Flutter's macOS template signs every build configuration ad hoc
+(`CODE_SIGN_IDENTITY = "-"`) until a development team is selected. Signed ad
+hoc, or without the entitlement,
+setup fails with `CONFIG_INTEGRITY_FAILED`, and `validateConnection` and every
+request of the pinned clients are refused.
+
 ### Android Requirements
 
 - **Minimum SDK**: API 25 (Android 7.1)+
 - **Compile SDK**: API 36
-- **Kotlin**: 2.3.0+
-- **Native Dependencies**: TrustPin Kotlin SDK 7.1.1 or later within 7.1.x (automatically configured via Gradle)
+- **Kotlin**: 2.2.0+
+- **Native Dependencies**: TrustPin Kotlin SDK 8.0.x and its OkHttp integration, with OkHttp 4.12.0 or later (automatically configured via Gradle)
 
 > The Flutter plugin declares `minSdk = 25` because the underlying TrustPin
 > Kotlin SDK requires it. Apps consuming the plugin must therefore
@@ -270,6 +388,12 @@ This is **not** a Flutter asset: files listed under `assets:` in
 bundle/asset loaders. Ship it per platform, exactly like `TrustPin-Info.plist`
 and `trustpin.json`.
 
+On iOS and macOS the name is looked up in the app's main bundle, so add the
+file to the **Runner** target of each platform (macOS has its own target; the
+iOS copy does not carry over). A path that leaves the bundle's resources, such
+as `../Frameworks/App.framework/Resources/flutter_assets/...` on macOS, where
+Flutter keeps its assets, is refused with `INVALID_PROJECT_CONFIG`.
+
 Then reference it by name:
 
 ```dart
@@ -309,43 +433,49 @@ With `setupWithNativeBundle`, declare it in the platform config file instead
 
 ### 3. Validate a Connection
 
-The recommended workflow is a single call to `validateConnection`. The
-platform composes the certificate fetch and pin verification inside one
-channel call, so the certificate never enters the Dart isolate and the
-`timeout` bounds the whole operation:
+`validateConnection` makes one call into the native SDK. The native SDK
+connects to the host, runs the platform's trust evaluation and the host name
+check, then checks the pins, and returns how the server was accepted. A
+refused server throws a `TrustPinException`; the certificate never enters
+the Dart isolate.
 
 ```dart
 Future<void> checkServer(String host) async {
   try {
-    await TrustPin.shared.validateConnection(
+    final outcome = await TrustPin.shared.validateConnection(
       host,
-      timeout: const Duration(seconds: 5),
+      timeout: const Duration(seconds: 15),
     );
-    print('Connection is allowed by the configured pins.');
+    print('Accepted; matched pin: ${outcome.matchedPin.name}, '
+        'CA coverage: ${outcome.caCoverage.name}');
   } on TrustPinException catch (e) {
     print('Validation failed: ${e.code} - ${e.message}');
   }
 }
 ```
 
-If you need the leaf certificate for diagnostics or a custom flow, the
-two-step `fetchCertificate` / `verify` pair is still available, but both are
-**deprecated** in favor of `validateConnection` and will be removed in a
-future major release:
-
-```dart
-// ignore: deprecated_member_use
-final pem = await TrustPin.shared.fetchCertificate(host);
-// ignore: deprecated_member_use
-await TrustPin.shared.verify(host, pem);
-```
+- Pass the host only, in ASCII form: `api.example.com`, not
+  `https://api.example.com/`. A value with a scheme, a path, a port, user
+  information or whitespace is refused with `INVALID_ARGUMENTS`; an IPv6
+  literal such as `::1` is accepted. Write an internationalized name in its
+  `xn--` form.
+- `timeout` bounds the whole operation. The native SDK uses 30 seconds when
+  it is omitted, and keeps a given value between 10 and 120 seconds, so a
+  value under 10 seconds waits 10 seconds. A timeout throws
+  `FETCH_CERTIFICATE_TIMEOUT`.
+- The call checks the connection it makes. It does not check later
+  connections your HTTP client opens to the same host: send requests through
+  the [pinned HTTP clients](#pinned-http-clients) to pin them.
+- On Android the call connects directly to the host, without the system
+  proxy, so it can take another route than the app's requests. On iOS and
+  macOS it connects the way the system is configured to.
 
 ### 4. (Optional) Gate startup on a validated configuration
 
 As of 6.0.0, `setup` / `setupWithNativeBundle` are **non-blocking**: they
 validate credentials locally and preload the pinning configuration in the
 background. They no longer throw fetch or validation errors — those surface
-fail-closed from `validateConnection` / `verify` (in **both** strict and
+fail-closed from `validateConnection` (in **both** strict and
 permissive modes) or eagerly from `awaitConfiguration`.
 
 If your app must not start networking without a validated pinning payload,
@@ -400,7 +530,8 @@ final subscription = TrustPin.validationEvents.listen((event) {
     analytics.recordPinningIncident(
       domain: event.domain,
       code: event.error!.code, // PINS_MISMATCH, ALL_PINS_EXPIRED,
-                               // or DOMAIN_NOT_REGISTERED
+                               // DOMAIN_NOT_REGISTERED or
+                               // PLATFORM_TRUST_FAILED
     );
   }
 });
@@ -415,6 +546,23 @@ certificate as PEM in `event.certificatePem` — attacker-supplied data, so
 sanitize it before rendering or forwarding. Transient conditions
 (configuration fetch failures, timeouts) fail verification through the normal
 error contract but produce no event.
+
+`TrustPin.verificationOutcomes` is a separate stream with one event per
+verification, accepted or rejected: whether the server was accepted, which
+kind of pin matched (`event.outcome.matchedPin`) and whether the domain's
+certificate authority policy matched (`event.outcome.caCoverage`). It is
+observe-only too, and leaves `validationEvents` unchanged.
+
+```dart
+final outcomes = TrustPin.verificationOutcomes.listen((event) {
+  analytics.recordVerification(
+    domain: event.domain,
+    accepted: event.outcome.isAccepted,
+    matchedPin: event.outcome.matchedPin.name,
+    caCoverage: event.outcome.caCoverage.name,
+  );
+});
+```
 
 ### 6. (Optional) Route SDK logs into your logging pipeline
 
@@ -432,60 +580,135 @@ One stream carries the output of every instance (`event.instanceId` tells
 them apart). How much is logged is still set per instance with
 `setLogLevel`; the stream only chooses where already-filtered messages go.
 
-## Advanced Usage
+## Pinned HTTP Clients
 
-### Integration with Dio
+`TrustPinHttpClient` (package:http) and `TrustPinDioAdapter` (Dio) send each
+request through the platform's HTTP client: OkHttp with TrustPin's
+`trustPin()` on Android, a `URLSession` with TrustPin's delegate on iOS and
+macOS. TrustPin verifies the server in the TLS handshake of every `https`
+connection, each redirect hop included, so nothing is sent to a refused
+server. Call `setup` (or `setupWithNativeBundle`) on the instance first.
 
-The SDK provides a built-in `TrustPinDioInterceptor` for seamless Dio integration:
+### package:http
+
+```dart
+import 'package:trustpin_sdk/trustpin_sdk.dart';
+
+final client = TrustPinHttpClient();
+
+try {
+  final response = await client.get(Uri.parse('https://api.example.com/data'));
+  print('HTTP ${response.statusCode}');
+} on TrustPinException catch (e) {
+  // The server was refused in the handshake (PINS_MISMATCH,
+  // PLATFORM_TRUST_FAILED, ...), or TrustPin could not verify it.
+  print('TrustPin refused the request: ${e.code}');
+}
+
+client.close(); // cancels this client's requests in flight
+```
+
+### Dio
 
 ```dart
 import 'package:dio/dio.dart';
 import 'package:trustpin_sdk/trustpin_sdk.dart';
 
-final dio = Dio();
-dio.interceptors.add(TrustPinDioInterceptor(dio: dio));
+final dio = Dio()..httpClientAdapter = TrustPinDioAdapter();
 
-// All HTTPS requests now have automatic certificate pinning
 try {
   final response = await dio.get('https://api.example.com/data');
-  print('Request successful: ${response.statusCode}');
+  print('HTTP ${response.statusCode}');
 } on DioException catch (e) {
-  if (e.error is TrustPinException) {
-    final trustPinError = e.error as TrustPinException;
-    print('Pinning failed: ${trustPinError.code}');
+  if (e.error case TrustPinException(:final code)) {
+    // DioExceptionType.badCertificate: the server was refused in the
+    // handshake. connectionError: TrustPin could not verify it.
+    print('TrustPin refused the request: $code');
   }
 }
 ```
 
-The interceptor automatically:
-1. Calls `validateConnection` on the platform, which fetches the leaf
-   certificate and verifies it against configured pins in a single hop.
-2. Blocks requests when the connection does not match a configured pin.
-3. Adds the app attestation header when the app uses `trustpin_attest` (see
-   [App Attestation](#app-attestation)). Passing the `dio` instance lets it
-   follow redirects of those requests itself; without it, they aren't
-   followed and the redirect response reaches your code.
+Set the adapter instead of Dio's own (`IOHttpClientAdapter`); interceptors
+for other purposes (logging, authentication, retries) keep working.
 
-### Integration with http package
+### What is pinned
 
-The SDK provides `TrustPinHttpClient` that wraps the standard `http.Client`:
+- **Pinned:** every `https` request sent with `TrustPinHttpClient` or a Dio
+  instance whose adapter is `TrustPinDioAdapter`, and every redirect hop of
+  it. Each TrustPin instance has its own native client and connections.
+- **Not pinned:** WebSockets (`dart:io` `WebSocket`, `web_socket_channel`)
+  and other `dart:io` sockets, `dart:io` `HttpClient`, `IOClient`, Dio's
+  default adapter, and other HTTP clients. `attestationHeaders` serves those
+  clients with attestation headers, but does not pin them.
+- **Plain `http` URLs** are carried without TLS and therefore without
+  pinning, under App Transport Security (iOS, macOS) or the cleartext traffic
+  policy (Android).
+- **Platforms:** Android, iOS and macOS. The plugin has no implementation for
+  web, Windows or Linux.
 
-```dart
-import 'package:http/http.dart' as http;
-import 'package:trustpin_sdk/trustpin_sdk.dart';
+**Limits.** These apply to every pinned connection:
 
-// Create a TrustPin-enabled HTTP client
-final client = TrustPinHttpClient.create();
+- A connection that is already open to a host may carry further requests to
+  that host after the pinning configuration changes.
+- A connection is checked when it opens. A long-lived response on it is not
+  ended by a change of configuration.
+- A request that has already been sent is not recalled.
 
-// Or wrap an existing client
-final client = TrustPinHttpClient(http.Client());
+### Behaviour of requests
 
-// Use it like a normal http.Client
-final response = await client.get(Uri.parse('https://api.example.com/data'));
+Requests go through the platform's HTTP client, not Dart's `HttpClient`.
+Where that differs from 7.x and from Dart's own clients:
 
-// Clean up when done
-client.close();
-```
+- **Redirects** are followed by the platform's client, up to `maxRedirects`
+  (`followRedirects: false` returns the redirect response). A redirect from
+  `https` to `http` is refused with `INSECURE_REDIRECT` before anything is
+  sent to the `http` URL. On a redirect to another host that is not a
+  subdomain of the previous one, or to another scheme or port, the
+  `Authorization`, `Cookie` and `Cookie2` headers are dropped.
+- **Redirect methods** follow the platform's client: a 301, 302 or 303 can
+  turn the request into a `GET` without a body (a `POST` always is); a 307 or
+  308 keeps the method and the body. Dart's `HttpClient` followed redirects of
+  `GET` and `HEAD` requests, and a 303 after a `POST`, only.
+- **Request bodies.** A body sent in one piece can be sent again on a 307 or
+  308: with Dio, a body that ends within 4 MiB; with package:http, an
+  `http.Request` body up to 4 MiB. Other bodies (a longer one, a
+  `StreamedRequest`, a `MultipartRequest`) are streamed, and a 307 or 308
+  redirect of such a request fails it.
+- **Proxy.** The system proxy is used, and pinning applies through it. Dart's
+  `HttpClient` ignored the system proxy. A debugging proxy that intercepts
+  TLS is therefore refused (`PINS_MISMATCH` or `PLATFORM_TRUST_FAILED`).
+- **Cookies and cache** are left to Dart: the platform's client stores no
+  cookies and caches nothing. The `Set-Cookie` headers of the final response
+  reach your code; cookies set by the responses of intermediate redirects are
+  not seen.
+- **Reason phrase.** On iOS and macOS, `reasonPhrase` (`statusMessage` in Dio)
+  is the standard phrase for the status code, not the server's: the platform
+  does not expose it. On Android it is the server's phrase (empty on
+  HTTP/2).
+- **Headers.** On iOS and macOS the platform manages some request headers
+  itself, such as `Host` and `Connection`, and may ignore yours; it joins
+  repeated response headers with commas (Dio still receives each `Set-Cookie`
+  value separately). package:http joins repeated response headers with commas
+  on every platform. When the platform's client decompresses a response, its
+  `Content-Encoding` and `Content-Length` headers are removed.
+- **Timeouts.** `TrustPinHttpClient` has no timeouts of its own, as
+  package:http has none. Dio's `connectTimeout` (until the response head),
+  `sendTimeout` (per write of the request body) and `receiveTimeout` (between
+  chunks of the response body) are applied and cancel the request.
+- **Cancelling.** Aborting a request (`http.AbortableRequest`), closing the
+  client (with Dio, `close(force: true)`), cancelling the response stream or
+  Dio's `CancelToken` cancels the platform's request. Closing cancels only
+  that client's requests.
+- **Requests in flight (Android).** An engine carries at most 128 requests at
+  a time, shared by all its isolates and clients. A response that is neither
+  read to its end nor cancelled keeps its place until Dart garbage-collects
+  it; read or cancel every response. Beyond the limit, a request fails at
+  once with `TOO_MANY_REQUESTS` and is not queued.
+- **Background isolates.** The clients work in a background isolate once it
+  has called `BackgroundIsolateBinaryMessenger.ensureInitialized` with the
+  root isolate's `RootIsolateToken`.
+
+## Advanced Usage
 
 ### App Attestation
 
@@ -493,7 +716,7 @@ App attestation proves to your API that a request comes from your genuine
 app on a genuine device. It lives in the separate
 [`trustpin_attest`](trustpin_attest/README.md) package, so apps that only pin
 don't take on the attestation libraries. Once it is set up, `TrustPinHttpClient`
-and `TrustPinDioInterceptor` add the `TrustPin-Attestation` header to HTTPS
+and `TrustPinDioAdapter` add the `TrustPin-Attestation` header to HTTPS
 requests for your attested hosts, with nothing else to change:
 
 ```dart
@@ -502,16 +725,15 @@ await TrustPinAttest.shared.setupWithNativeBundle();
 await TrustPinAttest.shared.bindToHeader('Authorization');
 await TrustPinAttest.shared.prefetch();
 
-final client = TrustPinHttpClient.create(); // pinned, and attested
+final client = TrustPinHttpClient(); // pinned, and attested
 ```
 
 - A header the request already carries is never replaced.
-- A redirected request never carries the header to another host: the
-  integrations follow redirects of attested `GET` and `HEAD` requests
-  themselves, pinning each hop and asking for its own header.
+- A redirected request never carries the header to another host: each
+  redirect hop gets the header for its own URL.
 - For other HTTP clients, `TrustPin.shared.attestationHeaders(url, headers: …)`
   returns the headers to add, and `redirectedRequestHeaders` the headers for a
-  redirect hop.
+  redirect hop. TrustPin does not pin those clients.
 - For a sensitive operation, `TrustPinAttest.shared.assertionHeaders(digest)`
   adds an assertion bound to a digest of the request, checked by your
   verifier. See the [`trustpin_attest` README](trustpin_attest/README.md).
@@ -526,32 +748,13 @@ pinning configurations without conflicts:
 final pin = TrustPin.instance('com.mylib.networking');
 await pin.setup(myLibConfig);
 
-// Use the named instance with interceptors
-dio.interceptors.add(TrustPinDioInterceptor(instance: pin));
-final client = TrustPinHttpClient.create(instance: pin);
+// Send through the named instance's pinned client
+final client = TrustPinHttpClient(instance: pin);
+final dio = Dio()..httpClientAdapter = TrustPinDioAdapter(instance: pin);
 ```
 
 Calling `TrustPin.instance('id')` multiple times with the same ID returns
-the same instance.
-
-### Manual Certificate Verification
-
-If you already have the PEM certificate (e.g., from your own TLS implementation):
-
-```dart
-const pemCertificate = '''
------BEGIN CERTIFICATE-----
-MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA...
------END CERTIFICATE-----
-''';
-
-try {
-  await TrustPin.shared.verify('api.example.com', pemCertificate);
-  print('Certificate is valid!');
-} on TrustPinException catch (e) {
-  print('Verification failed: ${e.code}');
-}
-```
+the same instance. Instances never share a connection.
 
 ### Logging
 
@@ -578,11 +781,12 @@ await TrustPin.shared.setLogLevel(TrustPinLogLevel.none);
 | `setup(configuration)` | Alternative initializer that takes an inline [TrustPinConfiguration]. Use when credentials are resolved at runtime. Non-blocking and one-shot. |
 | `awaitConfiguration({timeout?})` | Fail-closed gate: waits until the pinning configuration is fetched, signature-verified, and integrity-checked. Pairs with the non-blocking `setup`. |
 | `isConfigurationLoaded` | `Future<bool>` — synchronous, non-fetching state read of whether a validated payload is currently cached. |
-| `validateConnection(host, {port?, timeout?})` | Atomic fetch-and-verify. **Recommended entry point** for cert-pinned HTTPS. |
+| `validateConnection(host, {port?, timeout?})` | Connects to `host` and checks it in the native SDK (platform trust, host name, pins). Returns a `TrustPinVerificationOutcome`; throws `TrustPinException` when the server is refused. |
 | `setLogLevel(level)` | Set logging verbosity |
-| `attestationHeaders(url, {method?, headers?})` | The app attestation headers to add to a request, for clients other than the built-in interceptors. Empty without `trustpin_attest`. Never throws. |
+| `attestationHeaders(url, {method?, headers?})` | The app attestation headers to add to a request, for HTTP clients other than the pinned clients (which TrustPin does not pin). Empty without `trustpin_attest`. Never throws. |
 | `redirectedRequestHeaders(url, {method?, headers?})` | The headers for a redirect hop: without the attestation header, plus the one for the new URL. Never throws. |
 | `TrustPin.validationEvents` | Static broadcast `Stream<TrustPinValidationEvent>` of definitive pin-validation verdicts across all instances, for field telemetry. Observe-only. |
+| `TrustPin.verificationOutcomes` | Static broadcast `Stream<TrustPinOutcomeEvent>`: how each verification was decided (accepted, matched pin kind, CA coverage), across all instances. Observe-only. |
 | `TrustPin.logs` | Static broadcast `Stream<TrustPinLogEvent>` of the SDK's log output across all instances. Verbosity per instance via `setLogLevel`. |
 
 ### TrustPinConfiguration
@@ -612,12 +816,21 @@ await TrustPin.shared.setLogLevel(TrustPinLogLevel.none);
 | `info` | Errors and informational messages |
 | `debug` | All messages including detailed debug information |
 
-### HTTP Interceptors
+### TrustPinVerificationOutcome
+
+| Property | Type | Description |
+|----------|------|-------------|
+| `isAccepted` | `bool` | Whether the server was accepted |
+| `matchedPin` | `TrustPinMatchedPin` | `leafCertificate`, `leafKey`, `issuerKey`, `rootKey` or `noPin` |
+| `caCoverage` | `TrustPinCACoverage` | Whether the domain's certificate authority policy matched: `matched`, `notMatched`, `notConfigured`, `unsupported`, `expired`, `ineligibleOrigin`, `invalidPolicy` or `unavailable` |
+
+### Pinned HTTP Clients
 
 | Class | Description |
 |-------|-------------|
-| `TrustPinDioInterceptor({instance?, dio?})` | Certificate pinning interceptor for Dio; adds the app attestation header. Pass `dio` to follow redirects of attested requests |
-| `TrustPinHttpClient({instance?})` | Certificate pinning wrapper for http.Client; adds the app attestation header |
+| `TrustPinHttpClient({instance?})` | An `http.Client` that sends each request through the platform's HTTP client, pinned in the TLS handshake of every connection, and adds the app attestation header. `TrustPinHttpClient.create({instance?})` is the same |
+| `TrustPinDioAdapter({instance?})` | A Dio `HttpClientAdapter` with the same transport: `Dio()..httpClientAdapter = TrustPinDioAdapter()` |
+| `TrustPinStreamedResponse` | The response of `TrustPinHttpClient.send`; `url` is the final URL after redirects |
 
 Full API documentation: [trustpin-cloud.github.io/flutter.sdk](https://trustpin-cloud.github.io/flutter.sdk/)
 
@@ -627,7 +840,7 @@ All TrustPin operations throw `TrustPinException` on failure. Use the convenienc
 
 ```dart
 try {
-  await TrustPin.shared.verify('api.example.com', certificate);
+  await TrustPin.shared.validateConnection('api.example.com');
 } on TrustPinException catch (e) {
   if (e.isDomainNotRegistered) {
     // Domain not configured for pinning (strict mode only)
@@ -635,47 +848,78 @@ try {
     // Certificate doesn't match any configured pins
   } else if (e.isAllPinsExpired) {
     // All pins for this domain have expired
-  } else if (e.isInvalidServerCert) {
-    // Certificate format is invalid
+  } else if (e.isPlatformTrustFailed) {
+    // The system does not trust the server, or its certificate is not
+    // valid for the host. Possible interception: do not retry setup.
   }
 }
 ```
 
 | Error Code | Getter | Description |
 |------------|--------|-------------|
-| `INVALID_PROJECT_CONFIG` | `isInvalidProjectConfig` | Invalid or missing credentials |
+| `INVALID_ARGUMENTS` | | `validateConnection` was given something other than a bare host in ASCII form (a URL, a port, a path, user information, whitespace) |
+| `INVALID_PROJECT_CONFIG` | `isInvalidProjectConfig` | Invalid or missing credentials, or the instance was not set up |
 | `ALREADY_INITIALIZED` | `isAlreadyInitialized` | `setup` was called again on an already-initialized instance |
 | `ERROR_FETCHING_PINNING_INFO` | `isErrorFetchingPinningInfo` | Failed to fetch pinning configuration (fail-closed in both modes) |
-| `INVALID_SERVER_CERT` | `isInvalidServerCert` | Invalid certificate format |
+| `INVALID_SERVER_CERT` | `isInvalidServerCert` | The host or port is not usable, or the connection failed before the server presented a certificate |
+| `PLATFORM_TRUST_FAILED` | `isPlatformTrustFailed` | The system does not trust the server's certificate chain, or the certificate is not valid for the host. Refused in every mode; treat as a possible interception, not a setup problem |
+| `HANDSHAKE_REJECTED` | `isHandshakeRejected` | Pinned clients: TrustPin refused the server in the handshake, and the platform did not report a more precise reason |
+| `INSECURE_REDIRECT` | `isInsecureRedirect` | Pinned clients: a redirect from `https` to `http` was refused before anything was sent to the `http` URL |
 | `PINS_MISMATCH` | `isPinsMismatch` | Certificate doesn't match configured pins |
 | `ALL_PINS_EXPIRED` | `isAllPinsExpired` | All pins for the domain have expired |
 | `DOMAIN_NOT_REGISTERED` | `isDomainNotRegistered` | Domain not configured (strict mode) |
 | `CONFIGURATION_VALIDATION_FAILED` | `isConfigurationValidationFailed` | Configuration validation failed |
-| `CONFIG_INTEGRITY_FAILED` | `isConfigIntegrityFailed` | Downloaded configuration failed the SDK's integrity check |
-| `FETCH_CERTIFICATE_TIMEOUT` | `isFetchCertificateTimeout` | A `fetchCertificate`, `validateConnection`, or `awaitConfiguration` call exceeded its `timeout` |
+| `CONFIG_INTEGRITY_FAILED` | `isConfigIntegrityFailed` | The configuration failed the SDK's integrity check: for example a configuration published for another project, or, on macOS and for iPhone and iPad apps on a Mac, an app not signed with the application identifier entitlement (see [Troubleshooting](#troubleshooting)) |
+| `FETCH_CERTIFICATE_TIMEOUT` | `isFetchCertificateTimeout` | A `validateConnection` or `awaitConfiguration` call, or a configuration wait during a handshake, exceeded its time limit. The name is kept from 7.x |
 | `SETUP_IN_PROGRESS` | `isSetupInProgress` | Another `setup` call was already in flight on the same instance (Android only) |
 | `LOCK_TIMEOUT` | `isLockTimeout` | The SDK could not acquire an internal lock in time; do not retry blindly (Android only) |
 | `SSL_CONTEXT_SETUP_FAILED` | `isSslContextSetupFailed` | The platform TLS stack failed to initialize (Android only) |
 | `UNSUPPORTED_DEVICE` | `isUnsupportedDevice` | The runtime environment is not a supported production Android device (Android only) |
 
+### Errors of the pinned clients
+
+| Failure | `TrustPinHttpClient` | `TrustPinDioAdapter` (`DioException.type`) |
+|---------|----------------------|--------------------------------------------|
+| TrustPin refused the server in the handshake: `PINS_MISMATCH`, `ALL_PINS_EXPIRED`, `DOMAIN_NOT_REGISTERED`, `PLATFORM_TRUST_FAILED`, `HANDSHAKE_REJECTED` | `TrustPinException` | `badCertificate`, with the `TrustPinException` as `error` |
+| TrustPin could not verify the server (configuration not available or not accepted, a timeout, setup missing; codes as in the table above), or `INSECURE_REDIRECT` | `TrustPinException` | `connectionError`, with the `TrustPinException` as `error` |
+| More redirects than `maxRedirects` | `http.ClientException` ("Redirect limit exceeded") | `badResponse` |
+| A 307 or 308 redirect of a streamed body | `http.ClientException` | `connectionError` |
+| A network failure (DNS, connection, a TLS error not from TrustPin), or too many requests in flight (Android) | `http.ClientException` | `connectionError` |
+| The request was aborted, cancelled or its client closed | `http.RequestAbortedException` | `cancel` |
+
+## Troubleshooting
+
+| Symptom | Cause and fix |
+|---------|---------------|
+| Setup fails with `CONFIG_INTEGRITY_FAILED` on macOS, or in an iPhone or iPad app on a Mac | The app is not signed with the application identifier entitlement of its own App ID, for example an ad hoc signed build of Flutter's template. Select a development team for the Runner target in every build configuration you run; see [macOS Requirements](#macos-requirements). |
+| Setup fails with `CONFIG_INTEGRITY_FAILED` elsewhere | The organization, project and public key do not belong to the same project, or the configuration is not the one published for the project. |
+| `validateConnection` throws `INVALID_ARGUMENTS` | Pass the host only (`api.example.com`), not a URL; the port as `port:`; an internationalized name in its `xn--` form. |
+| Requests fail with `PINS_MISMATCH` or `PLATFORM_TRUST_FAILED` behind a debugging proxy | The pinned clients use the system proxy, and a proxy that intercepts TLS is refused. Turn the proxy off while testing pinned requests. |
+| Requests fail with `PLATFORM_TRUST_FAILED` | The system does not trust the server, or its certificate does not list the host among its subject alternative names. Treat it as a possible interception. |
+| A request fails with `INSECURE_REDIRECT` | The server redirected from `https` to `http`. Fix the redirect on the server. |
+| A request with a streamed body fails on a 307 or 308 redirect | A streamed body cannot be sent again. Send the request to the final URL, or send the body in one piece (see [Behaviour of requests](#behaviour-of-requests)). |
+| Requests fail with `TOO_MANY_REQUESTS` on Android | More than 128 requests in flight in the engine. Read or cancel every response, and retry when one ends. |
+
 ## Example App
 
-The `sample_app/` directory contains a complete example application, with the
+The `example/` directory contains a complete example application, with the
 same two tabs as the native SDKs' samples:
-- **Pinning:** setup inline or from the native bundle file, connection testing
-  with `TrustPinHttpClient`, certificate fetching, validation events and logs.
+- **Pinning:** setup inline or from the native bundle file, a test request
+  through `TrustPinHttpClient` or `TrustPinDioAdapter` (pinned in the
+  handshake), `validateConnection` on its host, the last verification outcome
+  (matched pin, certificate authority coverage), validation events and logs.
 - **Attestation:** `trustpin_attest` setup, a protected call to a sample API
   with a token bound to the `Authorization` header, a sensitive call with an
-  assertion, sign-out, reset, the attestation state, events and logs. See [sample_app/README.md](sample_app/README.md).
+  assertion, sign-out, reset, the attestation state, events and logs. See [example/README.md](example/README.md).
 
 Run the example:
 
 ```bash
-# The sample app uses Swift Package Manager (not CocoaPods) on iOS/macOS.
+# The sample app uses Swift Package Manager on iOS/macOS.
 # Enable Flutter's SPM integration once per machine:
 flutter config --enable-swift-package-manager
 
-cd sample_app
+cd example
 flutter run
 ```
 

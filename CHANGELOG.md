@@ -5,6 +5,116 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [8.0.0]
+
+Requires the TrustPin native SDKs 8.0.x. Every item marked **Breaking** has a
+migration note in the README ("Migrating to 8.0.0"). Going back from 8.0.0 to
+a 7.x release of this package is not supported.
+
+### Added
+
+- `TrustPinDioAdapter`: a Dio `HttpClientAdapter`
+  (`Dio()..httpClientAdapter = TrustPinDioAdapter()`) that sends each request
+  through the platform's HTTP client, pinned by TrustPin in the TLS handshake
+  of every connection, each redirect hop included.
+- `validateConnection` returns a `TrustPinVerificationOutcome`: whether the
+  server was accepted, which kind of pin matched (`matchedPin`) and whether
+  the domain's certificate authority policy matched (`caCoverage`). Code that
+  ignores the value needs no change.
+- `TrustPin.verificationOutcomes`: one `TrustPinOutcomeEvent` per
+  verification, accepted or refused, with the domain and its outcome.
+  `TrustPin.validationEvents` is unchanged.
+- Error codes `PLATFORM_TRUST_FAILED` (`isPlatformTrustFailed`),
+  `HANDSHAKE_REJECTED` (`isHandshakeRejected`) and `INSECURE_REDIRECT`
+  (`isInsecureRedirect`).
+- The pinned clients work in background isolates initialized with
+  `BackgroundIsolateBinaryMessenger.ensureInitialized`.
+
+### Changed
+
+- **Breaking:** `TrustPinHttpClient` sends each request through the
+  platform's HTTP client (OkHttp with `trustPin()` on Android, a `URLSession`
+  with TrustPin's delegate on iOS and macOS), pinned in the TLS handshake of
+  every connection, each redirect hop included. In 7.x it checked the server
+  on a separate connection and sent the request on Dart's own connection,
+  which TrustPin did not check. It no longer wraps another client:
+  `TrustPinHttpClient(http.Client())` does not compile; use
+  `TrustPinHttpClient()` or `TrustPinHttpClient(instance: pin)`.
+- **Breaking:** requests of the pinned clients follow the platform's HTTP
+  client:
+  - the system proxy is used, and a debugging proxy that intercepts TLS is
+    refused (`PINS_MISMATCH` or `PLATFORM_TRUST_FAILED`); Dart's `HttpClient`
+    ignored the system proxy;
+  - redirects are followed by the platform's client with its method rules: a
+    301, 302 or 303 can turn the request into a `GET` (a `POST` always is),
+    a 307 or 308 keeps the method and the body. A redirect from `https` to
+    `http` is refused (`INSECURE_REDIRECT`); a 307 or 308 of a streamed request
+    body (over 4 MiB, a `StreamedRequest` or a `MultipartRequest`) fails the
+    request;
+  - cookies and caching are left to Dart: cookies set by the responses of
+    intermediate redirects are not seen;
+  - on iOS and macOS the reason phrase is the standard phrase for the status
+    code, not the server's;
+  - on Android at most 128 requests are in flight per engine; beyond that a
+    request fails with `TOO_MANY_REQUESTS`.
+- **Breaking:** plain `http` URLs sent with the pinned clients are carried
+  without pinning, under App Transport Security or the Android cleartext
+  traffic policy.
+- **Breaking:** a server that the system does not trust, or whose certificate
+  is not valid for the host, is refused in every mode, `permissive` included,
+  and is reported as `PLATFORM_TRUST_FAILED` by `validateConnection`, by the
+  pinned clients and in the validation events.
+- **Breaking:** `validateConnection` takes the host only, in ASCII form, or an
+  IP address. A value with a scheme, a path, a port, user information or
+  whitespace is refused with `INVALID_ARGUMENTS`; nothing is rewritten.
+- `validateConnection` checks the server in one native call: system trust,
+  the host name, then the pins. `timeout` bounds the whole call: without one,
+  30 seconds apply; a given value is kept between 10 and 120 seconds. A
+  timeout throws `FETCH_CERTIFICATE_TIMEOUT`, which also covers
+  `awaitConfiguration` and a request that waited for the configuration. On
+  Android it connects without the system proxy.
+- **Breaking:** a server certificate must list the host among its subject
+  alternative names; a host named only as the common name is refused.
+- **Breaking:** a configuration published for another project is refused
+  (`CONFIG_INTEGRITY_FAILED`), and a configuration that lists a domain twice
+  fails verification (`CONFIGURATION_VALIDATION_FAILED`).
+- **Breaking:** a configuration served from `configurationURL` must be the
+  exact signed file. An embedded configuration must be a copy of one
+  published for the project; a downloaded configuration older than it, or of
+  the same version with other content, is refused.
+- **Breaking:** macOS apps, and iPhone and iPad apps that run on a Mac with
+  Apple silicon, must be signed with the application identifier entitlement
+  of their own App ID; without it, setup fails there with
+  `CONFIG_INTEGRITY_FAILED`. Flutter's macOS template signs ad hoc until a
+  development team is selected, which fails.
+- Certificate authority policies apply on iOS and iPadOS 17.5 and later,
+  macOS 27 and later and Android 10 and later. Elsewhere, only the leaf pins
+  of a domain apply.
+- Native dependencies: TrustPinKit `.upToNextMinor(from: "8.0.0")`;
+  `cloud.trustpin:kotlin-sdk` and `cloud.trustpin:trustpin-okhttp`
+  `strictly("[8.0.0, 8.1.0)")`; `com.squareup.okhttp3:okhttp` 4.12.0 or later
+  on Android.
+- Android: the plugin no longer applies the Kotlin Gradle plugin itself.
+  Flutter's Gradle plugin applies it, and an app on Android Gradle plugin 9
+  with built-in Kotlin builds the plugin with that.
+
+### Removed
+
+- **Breaking:** `TrustPinDioInterceptor`. Use `TrustPinDioAdapter`.
+- **Breaking:** `verify` and `fetchCertificate`, with no replacement. A
+  single certificate cannot show that the system trusts the server; check a
+  server with `validateConnection`, and send requests through the pinned
+  clients.
+
+### Documentation
+
+- README: what the pinned clients pin and their limits. WebSockets and other
+  `dart:io` sockets are not pinned. An open connection to a host may carry
+  further requests after a configuration change, a connection is checked when
+  it opens, and a request already sent is not recalled.
+- README: "Migrating to 8.0.0", the error table with the new codes and the
+  errors of the pinned clients, macOS signing, and troubleshooting.
+
 ## [7.1.1]
 
 ### Changed

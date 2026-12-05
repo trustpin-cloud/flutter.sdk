@@ -12,14 +12,16 @@ internal typealias HandlerOperation = suspend () -> Any?
 
 /**
  * Translates a [TrustPinError] case into the stable string code we send to
- * Dart. Unknown future cases fall through to `INVALID_PROJECT_CONFIG` —
- * matching the previous behaviour.
+ * Dart. The `when` has no `else`: [TrustPinError] is sealed, so a case added
+ * in a later SDK stops this file compiling instead of reaching Dart under
+ * another case's code.
  */
 internal fun mapTrustPinError(error: TrustPinError): String = when (error) {
     is TrustPinError.InvalidProjectConfig -> ErrorCode.INVALID_PROJECT_CONFIG
     is TrustPinError.AlreadyInitialized -> ErrorCode.ALREADY_INITIALIZED
     is TrustPinError.ErrorFetchingPinningInfo -> ErrorCode.ERROR_FETCHING_PINNING_INFO
     is TrustPinError.InvalidServerCert -> ErrorCode.INVALID_SERVER_CERT
+    is TrustPinError.PlatformTrustFailed -> ErrorCode.PLATFORM_TRUST_FAILED
     is TrustPinError.PinsMismatch -> ErrorCode.PINS_MISMATCH
     is TrustPinError.AllPinsExpired -> ErrorCode.ALL_PINS_EXPIRED
     is TrustPinError.ConfigurationValidationFailed ->
@@ -35,7 +37,6 @@ internal fun mapTrustPinError(error: TrustPinError): String = when (error) {
     is TrustPinError.LockTimeout -> ErrorCode.LOCK_TIMEOUT
     is TrustPinError.SSLContextSetupFailed -> ErrorCode.SSL_CONTEXT_SETUP_FAILED
     is TrustPinError.UnsupportedDevice -> ErrorCode.UNSUPPORTED_DEVICE
-    else -> ErrorCode.INVALID_PROJECT_CONFIG
 }
 
 /**

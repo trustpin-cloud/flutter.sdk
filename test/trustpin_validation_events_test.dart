@@ -124,6 +124,69 @@ void main() {
     });
   });
 
+  group('verification outcomes on the validation event channel', () {
+    late TrustPinSDKPlatform previous;
+
+    setUp(() {
+      previous = TrustPinSDKPlatform.instance;
+      TrustPinSDKPlatform.instance = _MixedEventsPlatform();
+    });
+
+    tearDown(() => TrustPinSDKPlatform.instance = previous);
+
+    test('outcome kind not on validationEvents', () async {
+      final events = await TrustPin.validationEvents.toList();
+
+      expect(events, hasLength(2));
+      expect(events[0].isFailure, isTrue);
+      expect(events[0].error!.isPlatformTrustFailed, isTrue);
+      expect(events[1].isSuccess, isTrue);
+      expect(events.map((e) => e.domain), isNot(contains('outcome.example')));
+    });
+
+    test('verificationOutcomes decodes', () async {
+      final events = await TrustPin.verificationOutcomes.toList();
+
+      expect(events, hasLength(2));
+      expect(events[0].instanceId, 'default');
+      expect(events[0].domain, 'outcome.example');
+      expect(
+        events[0].outcome,
+        const TrustPinVerificationOutcome(
+          isAccepted: true,
+          matchedPin: TrustPinMatchedPin.rootKey,
+          caCoverage: TrustPinCACoverage.matched,
+        ),
+      );
+      expect(events[1].instanceId, 'payments');
+      expect(events[1].outcome.isAccepted, isFalse);
+      expect(events[1].outcome.matchedPin, TrustPinMatchedPin.noPin);
+      expect(events[1].outcome.caCoverage, TrustPinCACoverage.notMatched);
+    });
+
+    test(
+        'an unreadable outcome is an error on verificationOutcomes, never a '
+        'guessed value', () async {
+      TrustPinSDKPlatform.instance = _FakeValidationEventsPlatform([
+        {
+          'kind': 'outcome',
+          'instanceId': 'default',
+          'domain': 'outcome.example',
+          'outcome': {
+            'isAccepted': true,
+            'matchedPin': 'somethingNew',
+            'caCoverage': 'matched',
+          },
+        },
+      ]);
+
+      await expectLater(
+        TrustPin.verificationOutcomes,
+        emitsInOrder([emitsError(isA<FormatException>()), emitsDone]),
+      );
+    });
+  });
+
   group('TrustPinException Android-only getters', () {
     test('match their codes exactly', () {
       final cases = {
@@ -146,18 +209,67 @@ void main() {
 }
 
 class _FakeValidationEventsPlatform extends TrustPinSDKPlatform {
+  _FakeValidationEventsPlatform([List<Map<Object?, Object?>>? events])
+      : _events = events ?? _defaultEvents;
+
+  final List<Map<Object?, Object?>> _events;
+
+  @override
+  Stream<Map<Object?, Object?>> get validationEvents =>
+      Stream.fromIterable(_events);
+
+  static const List<Map<Object?, Object?>> _defaultEvents = [
+    {
+      'instanceId': 'default',
+      'domain': 'api.example.com',
+      'code': 'ALL_PINS_EXPIRED',
+      'message': 'expired',
+      'certificatePem': 'PEM',
+    },
+    {
+      'instanceId': 'default',
+      'domain': 'api.example.com',
+      'code': null,
+    },
+  ];
+}
+
+/// The three kinds the native hub sends on one channel.
+class _MixedEventsPlatform extends TrustPinSDKPlatform {
   @override
   Stream<Map<Object?, Object?>> get validationEvents => Stream.fromIterable([
         {
+          'kind': 'outcome',
           'instanceId': 'default',
-          'domain': 'api.example.com',
-          'code': 'ALL_PINS_EXPIRED',
-          'message': 'expired',
+          'domain': 'outcome.example',
+          'outcome': {
+            'isAccepted': true,
+            'matchedPin': 'rootKey',
+            'caCoverage': 'matched',
+          },
+        },
+        {
+          'kind': 'failure',
+          'instanceId': 'default',
+          'domain': 'mitm.example',
+          'code': 'PLATFORM_TRUST_FAILED',
+          'message': 'not trusted',
           'certificatePem': 'PEM',
         },
         {
+          'kind': 'outcome',
+          'instanceId': 'payments',
+          'domain': 'outcome.example',
+          'outcome': {
+            'isAccepted': false,
+            'matchedPin': 'noPin',
+            'caCoverage': 'notMatched',
+          },
+        },
+        {
+          'kind': 'success',
           'instanceId': 'default',
-          'domain': 'api.example.com',
+          'domain': 'ok.example',
           'code': null,
         },
       ]);

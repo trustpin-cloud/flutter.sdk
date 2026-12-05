@@ -61,38 +61,11 @@ abstract class TrustPinSDKPlatform extends PlatformInterface {
         'setupWithNativeBundle() has not been implemented.');
   }
 
-  /// Verifies a PEM certificate against configured pins for [domain].
-  ///
-  /// When [instanceId] is null, the global default instance is used.
-  ///
-  /// **Deprecated.** Implementations and callers should prefer
-  /// [validateConnection], which composes fetch + verify on the platform
-  /// side in a single channel call.
-  @Deprecated('Use validateConnection() instead.')
-  Future<void> verify(String domain, String certificate, {String? instanceId}) {
-    throw UnimplementedError('verify() has not been implemented.');
-  }
-
   /// Sets the logging verbosity level.
   ///
   /// When [instanceId] is null, the global default instance is used.
   Future<void> setLogLevel(String logLevel, {String? instanceId}) {
     throw UnimplementedError('setLogLevel() has not been implemented.');
-  }
-
-  /// Fetches the TLS leaf certificate from [host] as a PEM string.
-  ///
-  /// When [timeoutMs] is non-null and positive, the platform throws
-  /// `FETCH_CERTIFICATE_TIMEOUT` if exceeded. When [instanceId] is null, the
-  /// global default instance is used.
-  ///
-  /// **Deprecated.** Implementations and callers should prefer
-  /// [validateConnection], which keeps the certificate inside the platform
-  /// layer instead of marshalling it through the Dart isolate.
-  @Deprecated('Use validateConnection() instead.')
-  Future<String> fetchCertificate(String host,
-      {int port = 443, int? timeoutMs, String? instanceId}) {
-    throw UnimplementedError('fetchCertificate() has not been implemented.');
   }
 
   /// Waits until the pinning configuration has been fetched, signature-
@@ -115,17 +88,20 @@ abstract class TrustPinSDKPlatform extends PlatformInterface {
         'isConfigurationLoaded() has not been implemented.');
   }
 
-  /// A broadcast stream of raw pin-validation verdict maps produced by the
-  /// native SDK's global validation listener.
+  /// A broadcast stream of raw event maps produced by the plugin's native
+  /// validation hub, which listens to the native SDK's global validation
+  /// listener.
   ///
-  /// Each event map carries `instanceId` and `domain`; failure events add
-  /// `code` (stable error code), `message`, and `certificatePem` (the
-  /// presented leaf certificate). A `null` `code` marks a success event.
+  /// Each event map carries `kind` (`'success'`, `'failure'` or
+  /// `'outcome'`), `instanceId` and `domain`. Failure events add `code`
+  /// (stable error code), `message`, and `certificatePem` (the presented leaf
+  /// certificate); a `null` `code` marks a success event. Outcome events add
+  /// `outcome`: `{isAccepted, matchedPin, caCoverage}`.
   ///
-  /// The listener is global on the native side: one stream reports verdicts
+  /// The listener is global on the native side: one stream reports events
   /// from every TrustPin instance, distinguished by `instanceId`. The native
-  /// listener is installed when the first Dart subscription starts and
-  /// removed when the last one cancels.
+  /// hub is installed when the plugin attaches to an engine; events reach
+  /// this stream while it has a subscriber.
   Stream<Map<Object?, Object?>> get validationEvents {
     throw UnimplementedError('validationEvents has not been implemented.');
   }
@@ -142,15 +118,17 @@ abstract class TrustPinSDKPlatform extends PlatformInterface {
     throw UnimplementedError('logEvents has not been implemented.');
   }
 
-  /// Atomically validates that [host]:[port] presents a certificate matching
-  /// the configured pins. The platform composes `fetchCertificate` and
-  /// `verify` inside a single channel call, so the certificate never enters
-  /// the Dart isolate.
+  /// Calls the native `validateConnection(host, port[, timeout])`: the native
+  /// SDK connects to [host]:[port] and runs platform trust, the host name
+  /// check and the pin check on that connection.
   ///
-  /// When [timeoutMs] is non-null and positive, the platform throws
-  /// `FETCH_CERTIFICATE_TIMEOUT` if the combined operation exceeds it.
-  /// When [instanceId] is null, the global default instance is used.
-  Future<void> validateConnection(
+  /// Completes with the outcome in its platform form,
+  /// `{isAccepted: bool, matchedPin: String, caCoverage: String}`; a refused
+  /// server completes with an error. When [timeoutMs] is non-null it is
+  /// sent as is (the native side uses its default for a non-positive value
+  /// and clamps the rest to 10–120 s); when null the key is omitted. When
+  /// [instanceId] is null, the global default instance is used.
+  Future<Map<Object?, Object?>> validateConnection(
     String host, {
     int port = 443,
     int? timeoutMs,

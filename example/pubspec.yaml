@@ -1,0 +1,59 @@
+name: trustpin_sample_app
+description: A sample Flutter app demonstrating TrustPin SDK usage
+version: 1.0.0+1
+publish_to: none
+
+environment:
+  sdk: ^3.8.1
+  flutter: '>=3.44.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  trustpin_sdk:
+    path: ../
+  trustpin_attest:
+    path: ../trustpin_attest
+  crypto: ^3.0.6
+  dio: ^5.9.0
+  http: ^1.1.0
+  provider: ^6.1.2
+  cupertino_icons: ^1.0.2
+
+# trustpin_attest depends on the published trustpin_sdk; build both from
+# this repository.
+dependency_overrides:
+  trustpin_sdk:
+    path: ../
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  integration_test:
+    sdk: flutter
+  # The package:http conformance suite (not published on pub.dev), pinned.
+  http_client_conformance_tests:
+    git:
+      url: https://github.com/dart-lang/http
+      ref: a4d1d41a07be04f29799e8f81b8188f8925ab160
+      path: pkgs/http_client_conformance_tests
+  flutter_lints: ^5.0.0
+  flutter_launcher_icons: ^0.13.1
+
+flutter:
+  uses-material-design: true
+  # The sample API's address and demo credentials: copy
+  # assets/api-test.json.example to assets/api-test.json (kept out of git).
+  assets:
+    - assets/
+  config:
+    enable-swift-package-manager: true
+
+flutter_launcher_icons:
+  android: true
+  ios: true
+  image_path: "trustpin_padded.png"
+  min_sdk_android: 21
+  adaptive_icon_background: "#ffffff"
+  adaptive_icon_foreground: "trustpin_padded.png"
+  remove_alpha_ios: true

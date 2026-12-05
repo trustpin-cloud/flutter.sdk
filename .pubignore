@@ -8,7 +8,35 @@ v*.MD
 # Other packages in this repository, anchored to the repository root:
 # trustpin_attest is published on its own, from its directory.
 /trustpin_attest/
-/sample_app/
+
+# example/ ships as the package example (pub.dev shows it). Its own
+# .gitignore files still apply inside it; the credentials below are listed
+# in the root .gitignore, which this file replaces, so they are listed again.
+# Only the committed .example templates ship.
+/example/trustpin.json
+/example/ios/Runner/TrustPin-Info.plist
+/example/macos/Runner/TrustPin-Info.plist
+/example/android/app/src/main/assets/trustpin.json
+/example/assets/api-test.json
+/example/ios/Flutter/ephemeral/
+/example/macos/Flutter/ephemeral/
+/example/android/.gradle/
+/example/android/local.properties
+/example/android/key.properties
+# Custom-named TrustPin files (setupWithNativeBundle file names), sample API
+# variants and Firebase configurations, which no .gitignore lists.
+/example/**/TrustPin*.plist
+/example/**/trustpin*.json
+/example/assets/api-test*.json
+/example/**/google-services.json
+/example/**/GoogleService-Info.plist
+*.jks
+*.keystore
+*.p12
+*.p8
+*.pem
+*.mobileprovision
+*.provisionprofile
 
 # A .pubignore replaces .gitignore for publishing, so the local build output
 # and caches .gitignore leaves out must be listed again here.
@@ -23,3 +51,7 @@ Package.resolved
 # Repository tooling, not part of the package.
 release.sh
 /scripts/
+/tool/
+CONTRIBUTING.md
+# Internal development notes and test evidence.
+/dev-docs/

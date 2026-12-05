@@ -5,6 +5,35 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [8.0.0]
+
+Requires the native attestation modules 8.0.x and `trustpin_sdk` 8.0.x,
+released together. Going back from 8.0.0 to a 7.x release of this package is
+not supported.
+
+### Changed
+
+- **Breaking:** attested hosts are written in ASCII form: an internationalized
+  name in its `xn--` form, in `TrustPin-Info.plist`, `trustpin.json` and
+  `TrustPinAttestConfiguration`. A host written in Unicode makes setup fail
+  with `INVALID_CONFIGURATION`, and a request whose host is written in Unicode
+  is not attested.
+- **Breaking:** the `TrustPin-Attestation` header is added by `trustpin_sdk`'s
+  pinned clients, `TrustPinHttpClient` and `TrustPinDioAdapter`, inside the
+  platform's HTTP client; it no longer appears in the request headers Dart
+  sees. `TrustPinDioInterceptor` is removed: set
+  `dio.httpClientAdapter = TrustPinDioAdapter()`. Each redirect hop gets the
+  header for its own URL.
+- Native dependencies: TrustPinAttestKit and TrustPinKit
+  `.upToNextMinor(from: "8.0.0")`; `cloud.trustpin:kotlin-attest` and
+  `cloud.trustpin:kotlin-sdk` `strictly("[8.0.0, 8.1.0)")`. `trustpin_sdk`
+  `>=8.0.0 <8.1.0`.
+- Calls to your verifier are pinned with the behaviour of `trustpin_sdk`
+  8.0.0; see its README, "Migrating to 8.0.0".
+- Android: the plugin no longer applies the Kotlin Gradle plugin itself.
+  Flutter's Gradle plugin applies it, and an app on Android Gradle plugin 9
+  with built-in Kotlin builds the plugin with that.
+
 ## [7.1.1]
 
 ### Changed

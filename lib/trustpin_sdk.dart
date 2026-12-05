@@ -1,18 +1,23 @@
+import 'src/instance_ids.dart';
 import 'trustpin_configuration.dart';
 import 'trustpin_exception.dart';
 import 'trustpin_log_event.dart';
 import 'trustpin_log_level.dart';
+import 'trustpin_outcome_event.dart';
 import 'trustpin_sdk_platform_interface.dart';
 import 'trustpin_validation_event.dart';
+import 'trustpin_verification_outcome.dart';
 
-export 'http_interceptors/dio_interceptor.dart';
-export 'http_interceptors/http_client_interceptor.dart';
+export 'http/trustpin_dio_adapter.dart';
+export 'http/trustpin_http_client.dart';
 export 'trustpin_configuration.dart';
 export 'trustpin_exception.dart';
 export 'trustpin_log_event.dart';
 export 'trustpin_log_level.dart';
 export 'trustpin_mode.dart';
+export 'trustpin_outcome_event.dart';
 export 'trustpin_validation_event.dart';
+export 'trustpin_verification_outcome.dart';
 
 /// TrustPin SSL certificate pinning SDK for Flutter applications.
 ///
@@ -36,19 +41,10 @@ export 'trustpin_validation_event.dart';
 /// );
 /// await TrustPin.shared.setup(config);
 ///
-/// // Verify a certificate manually
-/// final pemCertificate = '''
-/// -----BEGIN CERTIFICATE-----
-/// MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA...
-/// -----END CERTIFICATE-----
-/// ''';
-///
-/// try {
-///   await TrustPin.shared.verify('api.example.com', pemCertificate);
-///   print('Certificate is valid!');
-/// } catch (e) {
-///   print('Certificate validation failed: $e');
-/// }
+/// // Check a server: the native SDK connects, runs the platform's trust
+/// // evaluation and the host name check, then checks the pins.
+/// final outcome = await TrustPin.shared.validateConnection('api.example.com');
+/// print('Accepted, matched pin: ${outcome.matchedPin}');
 /// ```
 ///
 /// ## Multiple Instances
@@ -58,25 +54,7 @@ export 'trustpin_validation_event.dart';
 /// ```dart
 /// final pin = TrustPin.instance('com.mylib.networking');
 /// await pin.setup(config);
-/// await pin.verify('api.example.com', pem);
-/// ```
-///
-/// ## Integration with HTTP Clients
-///
-/// For automatic certificate validation, use the built-in HTTP interceptors:
-///
-/// ```dart
-/// // With Dio (uses TrustPin.shared by default)
-/// final dio = Dio();
-/// dio.interceptors.add(TrustPinDioInterceptor());
-///
-/// // With a named instance
-/// dio.interceptors.add(TrustPinDioInterceptor(instance: pin));
-///
-/// // With http package
-/// final client = TrustPinHttpClient.create();
-/// final response = await client.get(Uri.parse('https://api.example.com'));
-/// client.close();
+/// await pin.validateConnection('api.example.com');
 /// ```
 ///
 /// ## Pinning Modes
@@ -92,14 +70,14 @@ export 'trustpin_validation_event.dart';
 ///
 /// ```dart
 /// try {
-///   await TrustPin.shared.verify('api.example.com', certificate);
+///   await TrustPin.shared.validateConnection('api.example.com');
 /// } on TrustPinException catch (e) {
 ///   if (e.isDomainNotRegistered) {
 ///     print('Domain not configured for pinning');
 ///   } else if (e.isPinsMismatch) {
 ///     print('Certificate doesn\'t match configured pins');
-///   } else if (e.isAllPinsExpired) {
-///     print('All pins for this domain have expired');
+///   } else if (e.isPlatformTrustFailed) {
+///     print('The system does not trust the server for this host');
 ///   }
 ///   // Handle other error types...
 /// }
@@ -110,7 +88,7 @@ export 'trustpin_validation_event.dart';
 /// - Use [TrustPinMode.strict] in production.
 /// - Keep your public key out of source control as plain text.
 ///
-/// - Note: Always call [setup] before performing certificate verification.
+/// - Note: Always call [setup] before [validateConnection].
 class TrustPin {
   /// Internal instance registry for named instances.
   static final Map<String, TrustPin> _instances = {};
@@ -121,7 +99,7 @@ class TrustPin {
   ///
   /// ```dart
   /// await TrustPin.shared.setup(config);
-  /// await TrustPin.shared.verify('api.example.com', pem);
+  /// await TrustPin.shared.validateConnection('api.example.com');
   /// ```
   static final TrustPin shared = TrustPin._(null);
 
@@ -134,12 +112,24 @@ class TrustPin {
   /// ```dart
   /// final pin = TrustPin.instance('com.mylib.networking');
   /// await pin.setup(config);
-  /// await pin.verify('api.example.com', pem);
+  /// await pin.validateConnection('api.example.com');
   /// ```
+  ///
+  /// Throws an [ArgumentError] for `'default'` (use [shared]) and for an
+  /// empty or blank [id], in every build mode: the native SDKs refuse both
+  /// (`TrustPin.instance("default")` is not the default instance on Android,
+  /// iOS or macOS). Other ids the native SDKs refuse (outside
+  /// `[a-zA-Z0-9._-]`) fail each native call with `INVALID_PROJECT_CONFIG`.
   static TrustPin instance(String id) {
-    assert(
-        id != 'default', 'Use TrustPin.shared to access the default instance.');
-    assert(id.trim().isNotEmpty, 'TrustPin instance id cannot be empty.');
+    final trimmed = id.trim();
+    if (trimmed.isEmpty) {
+      throw ArgumentError.value(
+          id, 'id', 'TrustPin instance id cannot be empty');
+    }
+    if (trimmed == 'default') {
+      throw ArgumentError.value(
+          id, 'id', 'use TrustPin.shared to access the default instance');
+    }
     return _instances.putIfAbsent(id, () => TrustPin._(id));
   }
 
@@ -154,8 +144,9 @@ class TrustPin {
   /// event arrives the connection has already been allowed or rejected, and
   /// nothing done with the event can change that verdict.
   ///
-  /// Failure events fire only for definitive pin verdicts (`PINS_MISMATCH`,
-  /// `ALL_PINS_EXPIRED`, `DOMAIN_NOT_REGISTERED` in strict mode) and carry
+  /// Failure events fire only for definitive verdicts (`PINS_MISMATCH`,
+  /// `ALL_PINS_EXPIRED`, `DOMAIN_NOT_REGISTERED` in strict mode,
+  /// `PLATFORM_TRUST_FAILED` in every mode) and carry
   /// the presented leaf certificate as PEM — attacker-supplied data, so
   /// sanitize it before rendering or forwarding. Transient conditions
   /// (configuration fetch failures, timeouts) still fail verification through
@@ -173,11 +164,43 @@ class TrustPin {
   /// });
   /// ```
   ///
-  /// The native listener is installed when the first subscription starts and
-  /// removed when the last one cancels.
+  /// The native listener is installed when the plugin attaches to its first
+  /// engine; events reach Dart while this stream has a subscriber.
+  /// Verification outcomes, which travel on the same native channel, are not
+  /// on this stream: see [verificationOutcomes].
   static Stream<TrustPinValidationEvent> get validationEvents =>
       TrustPinSDKPlatform.instance.validationEvents
+          .where((event) => event[_eventKind] != _outcomeKind)
           .map(TrustPinValidationEvent.fromMap);
+
+  /// A broadcast stream of how each verification was decided: whether the
+  /// server was accepted, which kind of pin matched and whether the domain's
+  /// certificate authority policy matched.
+  ///
+  /// One event per verification, accepted or rejected, including rejections
+  /// that produce no [validationEvents] failure (configuration fetch
+  /// failures, timeouts) and verdicts reused from the native cache. Like
+  /// [validationEvents], the stream is global across TrustPin instances and
+  /// observational: the connection has already been allowed or rejected.
+  /// [validationEvents] keeps its meaning; this is a separate subscription.
+  ///
+  /// ```dart
+  /// final subscription = TrustPin.verificationOutcomes.listen((event) {
+  ///   if (event.outcome.caCoverage == TrustPinCACoverage.notMatched) {
+  ///     analytics.recordCaPolicyMiss(domain: event.domain);
+  ///   }
+  /// });
+  /// ```
+  ///
+  /// An outcome the plugin cannot read arrives as a [FormatException] error
+  /// event rather than a guessed value.
+  static Stream<TrustPinOutcomeEvent> get verificationOutcomes =>
+      TrustPinSDKPlatform.instance.validationEvents
+          .where((event) => event[_eventKind] == _outcomeKind)
+          .map(TrustPinOutcomeEvent.fromMap);
+
+  static const String _eventKind = 'kind';
+  static const String _outcomeKind = 'outcome';
 
   /// A broadcast stream of the native SDK's log output, for routing SDK logs
   /// into the host app's logging pipeline (an in-app console, a file logger,
@@ -207,10 +230,12 @@ class TrustPin {
   final String? _instanceId;
 
   /// Private named constructor.
-  TrustPin._(this._instanceId);
+  TrustPin._(this._instanceId) {
+    registerInstanceId(this, _instanceId);
+  }
 
   /// Initializes this instance with the given [configuration]. Must be
-  /// called before [verify] or [validateConnection].
+  /// called before [validateConnection].
   ///
   /// ```dart
   /// const config = TrustPinConfiguration(
@@ -226,7 +251,7 @@ class TrustPin {
   /// shapes, stores them, and starts a *background* preload of the pinning
   /// configuration. It does not wait for the network, so it no longer throws
   /// fetch or validation errors. Those surface later — fail-closed — from
-  /// [validateConnection] / [verify], or eagerly from [awaitConfiguration].
+  /// [validateConnection], or eagerly from [awaitConfiguration].
   ///
   /// Setup is **one-shot**: once an instance is configured, a second call
   /// throws `ALREADY_INITIALIZED`. To use different credentials, create a new
@@ -353,7 +378,7 @@ class TrustPin {
   }
 
   /// Whether a validated pinning payload is currently cached and usable by
-  /// [verify] / [validateConnection] without a new fetch.
+  /// [validateConnection] without a new fetch.
   ///
   /// Pure state read — never triggers a fetch and never blocks. Use
   /// [awaitConfiguration] to actively wait for a configuration. A `true`
@@ -375,46 +400,6 @@ class TrustPin {
     }
   }
 
-  /// Verifies that [certificate] is valid for [domain] under this instance's
-  /// pinning configuration. Returns normally on success.
-  ///
-  /// **Deprecated.** Prefer [validateConnection], which composes the
-  /// certificate fetch and pin verification inside a single channel call.
-  /// `verify` remains supported for diagnostic flows where the caller
-  /// already holds a PEM certificate obtained out of band.
-  ///
-  /// ```dart
-  /// try {
-  ///   await TrustPin.shared.verify('api.example.com', pemCertificate);
-  /// } on TrustPinException catch (e) {
-  ///   if (e.isPinsMismatch) {
-  ///     // ...
-  ///   }
-  /// }
-  /// ```
-  ///
-  /// [certificate] must be a PEM string including the BEGIN/END markers.
-  /// Behavior on unregistered domains depends on [TrustPinMode].
-  ///
-  /// - Throws [TrustPinException] with code `DOMAIN_NOT_REGISTERED` if domain is not configured (strict mode only).
-  /// - Throws [TrustPinException] with code `PINS_MISMATCH` if the certificate is rejected.
-  /// - Throws [TrustPinException] with code `ALL_PINS_EXPIRED` if no usable pins remain for the domain.
-  /// - Throws [TrustPinException] with code `INVALID_SERVER_CERT` if the certificate cannot be parsed.
-  /// - Throws [TrustPinException] with code `INVALID_PROJECT_CONFIG` if [setup] has not been called.
-  @Deprecated(
-    'Use validateConnection() instead — it composes fetchCertificate + verify '
-    'in a single channel call and bounds the whole operation with one timeout. '
-    'verify() will be removed in a future major release.',
-  )
-  Future<void> verify(String domain, String certificate) async {
-    try {
-      await TrustPinSDKPlatform.instance
-          .verify(domain, certificate, instanceId: _instanceId);
-    } catch (e) {
-      throw TrustPinException.fromPlatformException(e);
-    }
-  }
-
   /// Sets the log level for this instance.
   ///
   /// Use [TrustPinLogLevel.error] or [TrustPinLogLevel.none] in production.
@@ -428,32 +413,58 @@ class TrustPin {
     }
   }
 
-  /// Returns the TLS leaf certificate served by [host]:[port] as a PEM
-  /// string.
+  /// Connects to [host]:[port] and checks the server with this instance's
+  /// pinning configuration. Returns how the server was accepted.
   ///
-  /// **Deprecated.** Prefer [validateConnection], which keeps the certificate
-  /// inside the platform layer instead of marshalling it through the Dart
-  /// isolate. `fetchCertificate` remains supported for diagnostic flows
-  /// where the caller needs the PEM bytes (for example, to display the
-  /// SHA-256 fingerprint).
+  /// The check runs in the native SDK, on the connection it makes: the
+  /// platform's trust evaluation, the host name check, then the pins of the
+  /// domain. The certificate never enters the Dart isolate.
   ///
-  /// [timeout] is an optional upper bound on the call; when `null`, the
-  /// platform default is used.
+  /// ```dart
+  /// try {
+  ///   final outcome = await TrustPin.shared.validateConnection('api.example.com');
+  ///   print('Matched pin: ${outcome.matchedPin.name}');
+  /// } on TrustPinException catch (e) {
+  ///   if (e.isPinsMismatch) {
+  ///     // Certificate didn't match any configured pin.
+  ///   }
+  /// }
+  /// ```
   ///
-  /// - Throws [TrustPinException] with code `INVALID_SERVER_CERT` on connection failure.
+  /// [host] is the host only, in ASCII form: `api.example.com`, an IPv4
+  /// address or an IPv6 literal without brackets (`::1`). A value with a
+  /// scheme, a path, a port, user information or whitespace, an empty value
+  /// and a non-ASCII value are refused with `INVALID_ARGUMENTS` before any
+  /// connection is made. Pass an internationalized name in its `xn--` form.
+  /// Nothing is rewritten.
+  ///
+  /// [timeout] bounds the whole operation. When `null` the native default of
+  /// 30 seconds applies; the native side keeps a given value between 10 and
+  /// 120 seconds.
+  ///
+  /// The result checks only the connection this call made, not later
+  /// connections an HTTP client opens to the same host.
+  ///
+  /// - Throws [TrustPinException] with code `INVALID_ARGUMENTS` if [host] is not a bare ASCII host.
+  /// - Throws [TrustPinException] with code `INVALID_PROJECT_CONFIG` if [setup] has not been called.
+  /// - Throws [TrustPinException] with code `PLATFORM_TRUST_FAILED` if the system does not trust the server's chain, or the certificate is not valid for [host].
+  /// - Throws [TrustPinException] with code `INVALID_SERVER_CERT` if [host] or [port] is not usable, or the connection failed before the server presented a certificate.
+  /// - Throws [TrustPinException] with code `DOMAIN_NOT_REGISTERED` if domain is not configured (strict mode only).
+  /// - Throws [TrustPinException] with code `PINS_MISMATCH` if the certificate is rejected.
+  /// - Throws [TrustPinException] with code `ALL_PINS_EXPIRED` if no usable pins remain for the domain.
+  /// - Throws [TrustPinException] with code `CONFIGURATION_VALIDATION_FAILED` if the configuration lists the domain more than once.
+  /// - Throws [TrustPinException] with code `ERROR_FETCHING_PINNING_INFO` if pinning information cannot be retrieved.
   /// - Throws [TrustPinException] with code `FETCH_CERTIFICATE_TIMEOUT` if [timeout] is exceeded.
-  @Deprecated(
-    'Use validateConnection() instead — it keeps the certificate inside the '
-    'platform layer instead of marshalling it through the Dart isolate. '
-    'fetchCertificate() will be removed in a future major release.',
-  )
-  Future<String> fetchCertificate(
+  /// - Throws [TrustPinException] with code `VALIDATE_CONNECTION_ERROR` if the platform's reply cannot be read as an accepted outcome.
+  Future<TrustPinVerificationOutcome> validateConnection(
     String host, {
     int port = 443,
     Duration? timeout,
   }) async {
+    _checkHost(host);
+    final Map<Object?, Object?> reply;
     try {
-      return await TrustPinSDKPlatform.instance.fetchCertificate(
+      reply = await TrustPinSDKPlatform.instance.validateConnection(
         host,
         port: port,
         timeoutMs: timeout?.inMilliseconds,
@@ -462,52 +473,52 @@ class TrustPin {
     } catch (e) {
       throw TrustPinException.fromPlatformException(e);
     }
+    final TrustPinVerificationOutcome outcome;
+    try {
+      outcome = TrustPinVerificationOutcome.fromMap(reply);
+    } on FormatException catch (e) {
+      throw TrustPinException(_validateConnectionError,
+          'Unreadable validateConnection reply: ${e.message}');
+    }
+    // The native call returns only for an accepted server; anything else is
+    // a broken reply and is refused.
+    if (!outcome.isAccepted) {
+      throw const TrustPinException(_validateConnectionError,
+          'validateConnection replied without accepting the server');
+    }
+    return outcome;
   }
 
-  /// Validates that [host]:[port] is allowed under this instance's pinning
-  /// configuration. Returns normally on success.
-  ///
-  /// The platform composes the leaf-certificate fetch and pin verification
-  /// inside a single channel call, so the certificate never enters the Dart
-  /// isolate. This is the recommended entry point for cert-pinned HTTPS;
-  /// [fetchCertificate] and [verify] remain available for diagnostic or
-  /// custom-flow use cases.
-  ///
-  /// ```dart
-  /// try {
-  ///   await TrustPin.shared.validateConnection('api.example.com');
-  /// } on TrustPinException catch (e) {
-  ///   if (e.isPinsMismatch) {
-  ///     // Certificate didn't match any configured pin.
-  ///   }
-  /// }
-  /// ```
-  ///
-  /// [timeout] is an optional upper bound on the entire operation (TLS
-  /// handshake, chain validation, configuration refresh if any, and pin
-  /// comparison). When `null`, the platform default is used.
-  ///
-  /// - Throws [TrustPinException] with code `INVALID_PROJECT_CONFIG` if [setup] has not been called.
-  /// - Throws [TrustPinException] with code `INVALID_SERVER_CERT` on connection failure.
-  /// - Throws [TrustPinException] with code `DOMAIN_NOT_REGISTERED` if domain is not configured (strict mode only).
-  /// - Throws [TrustPinException] with code `PINS_MISMATCH` if the certificate is rejected.
-  /// - Throws [TrustPinException] with code `ALL_PINS_EXPIRED` if no usable pins remain for the domain.
-  /// - Throws [TrustPinException] with code `ERROR_FETCHING_PINNING_INFO` if pinning information cannot be retrieved.
-  /// - Throws [TrustPinException] with code `FETCH_CERTIFICATE_TIMEOUT` if [timeout] is exceeded.
-  Future<void> validateConnection(
-    String host, {
-    int port = 443,
-    Duration? timeout,
-  }) async {
-    try {
-      await TrustPinSDKPlatform.instance.validateConnection(
-        host,
-        port: port,
-        timeoutMs: timeout?.inMilliseconds,
-        instanceId: _instanceId,
+  static const String _validateConnectionError = 'VALIDATE_CONNECTION_ERROR';
+
+  /// Refuses anything but a bare ASCII host before a connection is made: a
+  /// URL, a path, a port, user information, whitespace, an empty or a
+  /// non-ASCII value. A colon is allowed only in an IPv6 literal without
+  /// brackets. Nothing is rewritten: the native SDK refuses rather than
+  /// normalizes, and so does this check.
+  static void _checkHost(String host) {
+    final ascii = host.codeUnits.every((c) => c > 0x20 && c < 0x7f);
+    final refused = host.isEmpty ||
+        !ascii ||
+        host.contains('/') ||
+        host.contains('@') ||
+        (host.contains(':') && !_isIPv6Literal(host));
+    if (refused) {
+      throw TrustPinException(
+        'INVALID_ARGUMENTS',
+        'Invalid host "$host": pass the host only, in ASCII form '
+            '(for example api.example.com), without a scheme, path, port or '
+            'user information. Write an internationalized name in its xn-- form.',
       );
-    } catch (e) {
-      throw TrustPinException.fromPlatformException(e);
+    }
+  }
+
+  static bool _isIPv6Literal(String host) {
+    try {
+      Uri.parseIPv6Address(host);
+      return true;
+    } on FormatException {
+      return false;
     }
   }
 
@@ -516,8 +527,9 @@ class TrustPin {
   static const String _attestationHeaderName = 'TrustPin-Attestation';
 
   /// The attestation headers to add to a request for [url], for HTTP clients
-  /// other than [TrustPinHttpClient] and [TrustPinDioInterceptor], which add
-  /// them automatically.
+  /// other than [TrustPinHttpClient] and [TrustPinDioAdapter], which add
+  /// them automatically. TrustPin does not pin those other clients: only
+  /// [TrustPinHttpClient] and [TrustPinDioAdapter] are pinned.
   ///
   /// The headers come from the app attestation provider registered on this
   /// instance by the `trustpin_attest` package. Without it, for a non-HTTPS

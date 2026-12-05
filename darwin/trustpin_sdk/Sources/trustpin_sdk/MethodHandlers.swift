@@ -65,21 +65,6 @@ extension TrustPinSDKPlugin {
         }
     }
 
-    func handleVerify(_ call: FlutterMethodCall, box: ResultBox) {
-        execute(box, defaultCode: ErrorCode.verify) {
-            let args = try Arguments(call)
-            let domain = try args.requireString(Arg.domain)
-            let certificate = try args.requireString(Arg.certificate)
-            let instanceId = args.optionalString(Arg.instanceId)
-
-            return {
-                let trustPin = try TrustPinSDKPlugin.instance(id: instanceId)
-                try await trustPin.verify(domain: domain, certificate: certificate)
-                return nil
-            }
-        }
-    }
-
     func handleSetLogLevel(_ call: FlutterMethodCall, box: ResultBox) {
         execute(box, defaultCode: ErrorCode.setLogLevel) {
             let args = try Arguments(call)
@@ -94,31 +79,6 @@ extension TrustPinSDKPlugin {
         }
     }
 
-    func handleFetchCertificate(_ call: FlutterMethodCall, box: ResultBox) {
-        execute(box, defaultCode: ErrorCode.fetchCertificate) {
-            let args = try Arguments(call)
-            let host = try args.requireString(Arg.host)
-            let port = args.optionalInt(Arg.port) ?? defaultTLSPort
-            let timeoutMs = args.optionalInt(Arg.timeoutMs)
-            let instanceId = args.optionalString(Arg.instanceId)
-
-            return {
-                let trustPin = try TrustPinSDKPlugin.instance(id: instanceId)
-                // A nil/non-positive timeout defers to the native SDK's
-                // default; the SDK throws `TrustPinErrors.timeout` when the
-                // bound is exceeded.
-                if let timeoutMs, timeoutMs > 0 {
-                    return try await trustPin.fetchCertificate(
-                        host: host,
-                        port: port,
-                        timeout: TimeInterval(timeoutMs) / 1000.0
-                    )
-                }
-                return try await trustPin.fetchCertificate(host: host, port: port)
-            }
-        }
-    }
-
     func handleValidateConnection(_ call: FlutterMethodCall, box: ResultBox) {
         execute(box, defaultCode: ErrorCode.validateConnection) {
             let args = try Arguments(call)
@@ -129,29 +89,22 @@ extension TrustPinSDKPlugin {
 
             return {
                 let trustPin = try TrustPinSDKPlugin.instance(id: instanceId)
+                // One native call with one end-to-end bound: the SDK
+                // connects, runs platform trust, the host name check and the
+                // pins on that connection. A nil or non-positive timeout
+                // keeps the SDK's default (30 s); the SDK clamps a given one
+                // to 10-120 s. The native API takes seconds.
+                let outcome: TrustPinVerificationOutcome
                 if let timeoutMs, timeoutMs > 0 {
-                    // The caller's timeout bounds the composed operation. The
-                    // native API takes one bound per call, so the verify
-                    // phase gets whatever the fetch phase left of the budget.
-                    let timeout = TimeInterval(timeoutMs) / 1000.0
-                    let start = Date()
-                    let pem = try await trustPin.fetchCertificate(
+                    outcome = try await trustPin.validateConnection(
                         host: host,
                         port: port,
-                        timeout: timeout
-                    )
-                    let remaining = timeout - Date().timeIntervalSince(start)
-                    guard remaining > 0 else { throw TrustPinErrors.timeout }
-                    try await trustPin.verify(
-                        domain: host,
-                        certificate: pem,
-                        timeout: remaining
+                        timeout: TimeInterval(timeoutMs) / 1000.0
                     )
                 } else {
-                    let pem = try await trustPin.fetchCertificate(host: host, port: port)
-                    try await trustPin.verify(domain: host, certificate: pem)
+                    outcome = try await trustPin.validateConnection(host: host, port: port)
                 }
-                return nil
+                return outcome.wire
             }
         }
     }

@@ -67,15 +67,18 @@
     </section>
     
 <section class="desc markdown">
-  <p>A broadcast stream of raw pin-validation verdict maps produced by the
-native SDK's global validation listener.</p>
-<p>Each event map carries <code>instanceId</code> and <code>domain</code>; failure events add
-<code>code</code> (stable error code), <code>message</code>, and <code>certificatePem</code> (the
-presented leaf certificate). A <code>null</code> <code>code</code> marks a success event.</p>
-<p>The listener is global on the native side: one stream reports verdicts
+  <p>A broadcast stream of raw event maps produced by the plugin's native
+validation hub, which listens to the native SDK's global validation
+listener.</p>
+<p>Each event map carries <code>kind</code> (<code>'success'</code>, <code>'failure'</code> or
+<code>'outcome'</code>), <code>instanceId</code> and <code>domain</code>. Failure events add <code>code</code>
+(stable error code), <code>message</code>, and <code>certificatePem</code> (the presented leaf
+certificate); a <code>null</code> <code>code</code> marks a success event. Outcome events add
+<code>outcome</code>: <code>{isAccepted, matchedPin, caCoverage}</code>.</p>
+<p>The listener is global on the native side: one stream reports events
 from every TrustPin instance, distinguished by <code>instanceId</code>. The native
-listener is installed when the first Dart subscription starts and
-removed when the last one cancels.</p>
+hub is installed when the plugin attaches to an engine; events reach
+this stream while it has a subscriber.</p>
 </section>
 
     
@@ -113,7 +116,7 @@ removed when the last one cancels.</p>
 <footer>
   <span class="no-break">
     trustpin_sdk
-      7.1.1
+      8.0.0
   </span>
   
 </footer>

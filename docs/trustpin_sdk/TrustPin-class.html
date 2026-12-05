@@ -71,39 +71,16 @@ const config = TrustPinConfiguration(
 );
 await TrustPin.shared.setup(config);
 
-// Verify a certificate manually
-final pemCertificate = '''
------BEGIN CERTIFICATE-----
-MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA...
------END CERTIFICATE-----
-''';
-
-try {
-  await TrustPin.shared.verify('api.example.com', pemCertificate);
-  print('Certificate is valid!');
-} catch (e) {
-  print('Certificate validation failed: $e');
-}
+// Check a server: the native SDK connects, runs the platform's trust
+// evaluation and the host name check, then checks the pins.
+final outcome = await TrustPin.shared.validateConnection('api.example.com');
+print('Accepted, matched pin: ${outcome.matchedPin}');
 </code></pre>
 <h2 id="multiple-instances">Multiple Instances</h2>
 <p>Libraries or multi-tenant apps can use named instances to avoid conflicts:</p>
 <pre class="language-dart"><code class="language-dart">final pin = TrustPin.instance('com.mylib.networking');
 await pin.setup(config);
-await pin.verify('api.example.com', pem);
-</code></pre>
-<h2 id="integration-with-http-clients">Integration with HTTP Clients</h2>
-<p>For automatic certificate validation, use the built-in HTTP interceptors:</p>
-<pre class="language-dart"><code class="language-dart">// With Dio (uses TrustPin.shared by default)
-final dio = Dio();
-dio.interceptors.add(TrustPinDioInterceptor());
-
-// With a named instance
-dio.interceptors.add(TrustPinDioInterceptor(instance: pin));
-
-// With http package
-final client = TrustPinHttpClient.create();
-final response = await client.get(Uri.parse('https://api.example.com'));
-client.close();
+await pin.validateConnection('api.example.com');
 </code></pre>
 <h2 id="pinning-modes">Pinning Modes</h2>
 <ul>
@@ -115,14 +92,14 @@ client.close();
 error handling and security monitoring. All errors include specific error codes
 that can be checked programmatically:</p>
 <pre class="language-dart"><code class="language-dart">try {
-  await TrustPin.shared.verify('api.example.com', certificate);
+  await TrustPin.shared.validateConnection('api.example.com');
 } on TrustPinException catch (e) {
   if (e.isDomainNotRegistered) {
     print('Domain not configured for pinning');
   } else if (e.isPinsMismatch) {
     print('Certificate doesn\'t match configured pins');
-  } else if (e.isAllPinsExpired) {
-    print('All pins for this domain have expired');
+  } else if (e.isPlatformTrustFailed) {
+    print('The system does not trust the server for this host');
   }
   // Handle other error types...
 }
@@ -136,7 +113,7 @@ that can be checked programmatically:</p>
 <p>Keep your public key out of source control as plain text.</p>
 </li>
 <li>
-<p>Note: Always call <a href="../trustpin_sdk/TrustPin/setup.html">setup</a> before performing certificate verification.</p>
+<p>Note: Always call <a href="../trustpin_sdk/TrustPin/setup.html">setup</a> before <a href="../trustpin_sdk/TrustPin/validateConnection.html">validateConnection</a>.</p>
 </li>
 </ul>
 </section>
@@ -170,7 +147,7 @@ that can be checked programmatically:</p>
 </dt>
 <dd>
   Whether a validated pinning payload is currently cached and usable by
-<a class="deprecated" href="../trustpin_sdk/TrustPin/verify.html">verify</a> / <a href="../trustpin_sdk/TrustPin/validateConnection.html">validateConnection</a> without a new fetch.
+<a href="../trustpin_sdk/TrustPin/validateConnection.html">validateConnection</a> without a new fetch.
   <div class="features"><span class="feature">no setter</span></div>
 
 </dd>
@@ -205,8 +182,9 @@ that can be checked programmatically:</p>
 </dt>
 <dd>
   The attestation headers to add to a request for <code>url</code>, for HTTP clients
-other than <a href="../http_interceptors_http_client_interceptor/TrustPinHttpClient-class.html">TrustPinHttpClient</a> and <a href="../http_interceptors_dio_interceptor/TrustPinDioInterceptor-class.html">TrustPinDioInterceptor</a>, which add
-them automatically.
+other than <a href="../http_trustpin_http_client/TrustPinHttpClient-class.html">TrustPinHttpClient</a> and <a href="../http_trustpin_dio_adapter/TrustPinDioAdapter-class.html">TrustPinDioAdapter</a>, which add
+them automatically. TrustPin does not pin those other clients: only
+<a href="../http_trustpin_http_client/TrustPinHttpClient-class.html">TrustPinHttpClient</a> and <a href="../http_trustpin_dio_adapter/TrustPinDioAdapter-class.html">TrustPinDioAdapter</a> are pinned.
   
 
 </dd>
@@ -222,20 +200,6 @@ them automatically.
   Waits until this instance's pinning configuration has been fetched,
 signature-verified, and accepted by the SDK's integrity check — the
 explicit fail-closed gate that complements the now non-blocking <a href="../trustpin_sdk/TrustPin/setup.html">setup</a>.
-  
-
-</dd>
-
-        <dt id="fetchCertificate" class="callable">
-  <span class="name deprecated"><a class="deprecated" href="../trustpin_sdk/TrustPin/fetchCertificate.html">fetchCertificate</a></span><span class="signature">(<wbr><span class="parameter" id="fetchCertificate-param-host"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/String-class.html">String</a></span> <span class="parameter-name">host</span>, {</span><span class="parameter" id="fetchCertificate-param-port"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/int-class.html">int</a></span> <span class="parameter-name">port</span> = <span class="default-value">443</span>, </span><span class="parameter" id="fetchCertificate-param-timeout"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/Duration-class.html">Duration</a>?</span> <span class="parameter-name">timeout</span></span>})
-    <span class="returntype parameter">&#8594; <a href="https://api.flutter.dev/flutter/dart-async/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://api.flutter.dev/flutter/dart-core/String-class.html">String</a></span>&gt;</span></span>
-  </span>
-  
-
-</dt>
-<dd>
-  Returns the TLS leaf certificate served by <code>host</code>:<code>port</code> as a PEM
-string.
   
 
 </dd>
@@ -289,7 +253,7 @@ without any attestation header, plus the attestation headers for <code>url</code
 </dt>
 <dd>
   Initializes this instance with the given <code>configuration</code>. Must be
-called before <a class="deprecated" href="../trustpin_sdk/TrustPin/verify.html">verify</a> or <a href="../trustpin_sdk/TrustPin/validateConnection.html">validateConnection</a>.
+called before <a href="../trustpin_sdk/TrustPin/validateConnection.html">validateConnection</a>.
   
 
 </dd>
@@ -323,28 +287,14 @@ file at the native layer. Must be called before <a href="../trustpin_sdk/TrustPi
 
         <dt id="validateConnection" class="callable">
   <span class="name"><a href="../trustpin_sdk/TrustPin/validateConnection.html">validateConnection</a></span><span class="signature">(<wbr><span class="parameter" id="validateConnection-param-host"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/String-class.html">String</a></span> <span class="parameter-name">host</span>, {</span><span class="parameter" id="validateConnection-param-port"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/int-class.html">int</a></span> <span class="parameter-name">port</span> = <span class="default-value">443</span>, </span><span class="parameter" id="validateConnection-param-timeout"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/Duration-class.html">Duration</a>?</span> <span class="parameter-name">timeout</span></span>})
-    <span class="returntype parameter">&#8594; <a href="https://api.flutter.dev/flutter/dart-async/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter">void</span>&gt;</span></span>
+    <span class="returntype parameter">&#8594; <a href="https://api.flutter.dev/flutter/dart-async/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="../trustpin_verification_outcome/TrustPinVerificationOutcome-class.html">TrustPinVerificationOutcome</a></span>&gt;</span></span>
   </span>
   
 
 </dt>
 <dd>
-  Validates that <code>host</code>:<code>port</code> is allowed under this instance's pinning
-configuration. Returns normally on success.
-  
-
-</dd>
-
-        <dt id="verify" class="callable">
-  <span class="name deprecated"><a class="deprecated" href="../trustpin_sdk/TrustPin/verify.html">verify</a></span><span class="signature">(<wbr><span class="parameter" id="verify-param-domain"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/String-class.html">String</a></span> <span class="parameter-name">domain</span>, </span><span class="parameter" id="verify-param-certificate"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/String-class.html">String</a></span> <span class="parameter-name">certificate</span></span>)
-    <span class="returntype parameter">&#8594; <a href="https://api.flutter.dev/flutter/dart-async/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter">void</span>&gt;</span></span>
-  </span>
-  
-
-</dt>
-<dd>
-  Verifies that <code>certificate</code> is valid for <code>domain</code> under this instance's
-pinning configuration. Returns normally on success.
+  Connects to <code>host</code>:<code>port</code> and checks the server with this instance's
+pinning configuration. Returns how the server was accepted.
   
 
 </dd>
@@ -416,6 +366,20 @@ monitoring a pinning rollout.
 
 </dd>
 
+        <dt id="verificationOutcomes" class="property">
+  <span class="name"><a href="../trustpin_sdk/TrustPin/verificationOutcomes.html">verificationOutcomes</a></span>
+  <span class="signature">&#8594; <a href="https://api.flutter.dev/flutter/dart-async/Stream-class.html">Stream</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="../trustpin_outcome_event/TrustPinOutcomeEvent-class.html">TrustPinOutcomeEvent</a></span>&gt;</span></span>
+  
+
+</dt>
+<dd>
+  A broadcast stream of how each verification was decided: whether the
+server was accepted, which kind of pin matched and whether the domain's
+certificate authority policy matched.
+  <div class="features"><span class="feature">no setter</span></div>
+
+</dd>
+
     </dl>
   </section>
     
@@ -462,7 +426,7 @@ monitoring a pinning rollout.
 <footer>
   <span class="no-break">
     trustpin_sdk
-      7.1.1
+      8.0.0
   </span>
   
 </footer>

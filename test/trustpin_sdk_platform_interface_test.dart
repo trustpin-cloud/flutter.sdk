@@ -18,23 +18,17 @@ class MockTrustPinSDKPlatform extends TrustPinSDKPlatform
       Future.value();
 
   @override
-  Future<void> verify(String domain, String certificate,
-          {String? instanceId}) =>
-      Future.value();
-
-  @override
   Future<void> setLogLevel(String logLevel, {String? instanceId}) =>
       Future.value();
 
   @override
-  Future<String> fetchCertificate(String host,
+  Future<Map<Object?, Object?>> validateConnection(String host,
           {int port = 443, int? timeoutMs, String? instanceId}) =>
-      Future.value('mock-certificate');
-
-  @override
-  Future<void> validateConnection(String host,
-          {int port = 443, int? timeoutMs, String? instanceId}) =>
-      Future.value();
+      Future.value(const {
+        'isAccepted': true,
+        'matchedPin': 'leafKey',
+        'caCoverage': 'notConfigured'
+      });
 
   @override
   Future<void> setupWithNativeBundle({
@@ -60,23 +54,17 @@ class TestTrustPinSDKPlatform extends TrustPinSDKPlatform {
       Future.value();
 
   @override
-  Future<void> verify(String domain, String certificate,
-          {String? instanceId}) =>
-      Future.value();
-
-  @override
   Future<void> setLogLevel(String logLevel, {String? instanceId}) =>
       Future.value();
 
   @override
-  Future<String> fetchCertificate(String host,
+  Future<Map<Object?, Object?>> validateConnection(String host,
           {int port = 443, int? timeoutMs, String? instanceId}) =>
-      Future.value('mock-certificate');
-
-  @override
-  Future<void> validateConnection(String host,
-          {int port = 443, int? timeoutMs, String? instanceId}) =>
-      Future.value();
+      Future.value(const {
+        'isAccepted': true,
+        'matchedPin': 'leafKey',
+        'caCoverage': 'notConfigured'
+      });
 
   @override
   Future<void> setupWithNativeBundle({
@@ -153,14 +141,6 @@ void main() {
         }, returnsNormally);
       });
 
-      test('should declare verify method with required parameters', () async {
-        expect(mockPlatform.verify, isA<Function>());
-
-        expect(() async {
-          await mockPlatform.verify('domain.com', 'certificate');
-        }, returnsNormally);
-      });
-
       test(
         'should declare setLogLevel method with required parameter',
         () async {
@@ -186,11 +166,6 @@ void main() {
         expect(result, isA<Future<void>>());
       });
 
-      test('verify should return Future<void>', () {
-        final result = mockPlatform.verify('domain.com', 'certificate');
-        expect(result, isA<Future<void>>());
-      });
-
       test('setLogLevel should return Future<void>', () {
         final result = mockPlatform.setLogLevel('debug');
         expect(result, isA<Future<void>>());
@@ -203,10 +178,6 @@ void main() {
 
         expect(() async {
           await platform.setup('org', 'project', 'key');
-        }, throwsA(isA<UnimplementedError>()));
-
-        expect(() async {
-          await platform.verify('domain.com', 'certificate');
         }, throwsA(isA<UnimplementedError>()));
 
         expect(() async {
@@ -232,13 +203,6 @@ void main() {
             fail('Expected UnimplementedError');
           } on UnimplementedError catch (e) {
             expect(e.message, contains('setup() has not been implemented'));
-          }
-
-          try {
-            await platform.verify('domain.com', 'certificate');
-            fail('Expected UnimplementedError');
-          } on UnimplementedError catch (e) {
-            expect(e.message, contains('verify() has not been implemented'));
           }
 
           try {
@@ -344,10 +308,6 @@ void main() {
         }, returnsNormally);
 
         expect(() async {
-          await mockPlatform.verify('string', 'string');
-        }, returnsNormally);
-
-        expect(() async {
           await mockPlatform.setLogLevel('string');
         }, returnsNormally);
       });
@@ -357,9 +317,6 @@ void main() {
 
         final setupResult = mockPlatform.setup('org', 'project', 'key');
         expect(setupResult, isA<Future<void>>());
-
-        final verifyResult = mockPlatform.verify('domain.com', 'cert');
-        expect(verifyResult, isA<Future<void>>());
 
         final logLevelResult = mockPlatform.setLogLevel('debug');
         expect(logLevelResult, isA<Future<void>>());

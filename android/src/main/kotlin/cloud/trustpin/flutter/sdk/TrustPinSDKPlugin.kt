@@ -1,6 +1,7 @@
 package cloud.trustpin.flutter.sdk
 
 import android.content.Context
+import cloud.trustpin.flutter.sdk.transport.TransportPlugin
 import cloud.trustpin.kotlin.sdk.TrustPin
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.plugin.common.EventChannel
@@ -28,6 +29,8 @@ class TrustPinSDKPlugin : FlutterPlugin, MethodCallHandler {
     private lateinit var channel: MethodChannel
     private lateinit var validationEventsChannel: EventChannel
     private lateinit var logEventsChannel: EventChannel
+    private var validationEvents: PluginValidationHub.StreamHandler? = null
+    private var transport: TransportPlugin? = null
 
     internal val coroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -51,20 +54,28 @@ class TrustPinSDKPlugin : FlutterPlugin, MethodCallHandler {
         )
         channel.setMethodCallHandler(this)
 
+        // The hub's SDK listener stays installed while any engine is
+        // attached; this engine's Dart sink joins it while Dart listens.
+        val hub = PluginValidationHub.shared
+        hub.attach()
+        val handler = hub.StreamHandler()
+        validationEvents = handler
         validationEventsChannel = EventChannel(messenger, VALIDATION_EVENTS_CHANNEL_NAME)
-        validationEventsChannel.setStreamHandler(ValidationEventsStreamHandler())
+        validationEventsChannel.setStreamHandler(handler)
 
         logEventsChannel = EventChannel(messenger, LOG_EVENTS_CHANNEL_NAME)
         logEventsChannel.setStreamHandler(LogEventsStreamHandler())
+
+        // The native HTTP transport: this engine's request table over the
+        // process-wide pinned clients.
+        transport = TransportPlugin().also { it.register(messenger) }
     }
 
     override fun onMethodCall(call: MethodCall, result: Result) {
         when (call.method) {
             Method.SETUP -> handleSetup(call, result)
             Method.SETUP_FROM_BUNDLE -> handleSetupWithNativeBundle(call, result)
-            Method.VERIFY -> handleVerify(call, result)
             Method.SET_LOG_LEVEL -> handleSetLogLevel(call, result)
-            Method.FETCH_CERTIFICATE -> handleFetchCertificate(call, result)
             Method.VALIDATE_CONNECTION -> handleValidateConnection(call, result)
             Method.AWAIT_CONFIGURATION -> handleAwaitConfiguration(call, result)
             Method.IS_CONFIGURATION_LOADED -> handleIsConfigurationLoaded(call, result)
@@ -78,9 +89,16 @@ class TrustPinSDKPlugin : FlutterPlugin, MethodCallHandler {
         channel.setMethodCallHandler(null)
         validationEventsChannel.setStreamHandler(null)
         logEventsChannel.setStreamHandler(null)
-        // The engine goes away without a Dart-side cancel; drop the global
-        // native hooks so they cannot outlive the channels they feed.
-        TrustPin.setValidationListener(null)
+        // This engine's transport requests are cancelled; the pinned clients
+        // stay for the other engines and the life of the process.
+        transport?.unregister()
+        transport = null
+        // The engine goes away without a Dart-side cancel: drop its sink
+        // and its share of the hub (the hub removes the SDK listener after
+        // the last engine), and the global log sink it fed.
+        validationEvents?.close()
+        validationEvents = null
+        PluginValidationHub.shared.detach()
         TrustPin.setLogSink(null)
         coroutineScope.cancel()
         applicationContext = null

@@ -1,0 +1,19 @@
+group = "cloud.trustpin.flutter.attest"
+version = "8.0.0"
+
+allprojects {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+android {
+    dependencies {
+        implementation("cloud.trustpin:kotlin-attest") {
+            version {
+                strictly("[8.0.0, 8.1.0)")
+            }
+        }
+    }
+}

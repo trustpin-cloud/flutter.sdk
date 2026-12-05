@@ -69,8 +69,13 @@ independent pinning configurations without conflicts. Calling this
 method multiple times with the same <code>id</code> returns the same instance.</p>
 <pre class="language-dart"><code class="language-dart">final pin = TrustPin.instance('com.mylib.networking');
 await pin.setup(config);
-await pin.verify('api.example.com', pem);
+await pin.validateConnection('api.example.com');
 </code></pre>
+<p>Throws an <a href="https://api.flutter.dev/flutter/dart-core/ArgumentError-class.html">ArgumentError</a> for <code>'default'</code> (use <a href="../../trustpin_sdk/TrustPin/shared.html">shared</a>) and for an
+empty or blank <code>id</code>, in every build mode: the native SDKs refuse both
+(<code>TrustPin.instance("default")</code> is not the default instance on Android,
+iOS or macOS). Other ids the native SDKs refuse (outside
+<code>[a-zA-Z0-9._-]</code>) fail each native call with <code>INVALID_PROJECT_CONFIG</code>.</p>
 </section>
 
 
@@ -78,9 +83,15 @@ await pin.verify('api.example.com', pem);
 <section class="summary source-code" id="source">
   <h2><span>Implementation</span></h2>
   <pre class="language-dart"><code class="language-dart">static TrustPin instance(String id) {
-  assert(
-      id != &#39;default&#39;, &#39;Use TrustPin.shared to access the default instance.&#39;);
-  assert(id.trim().isNotEmpty, &#39;TrustPin instance id cannot be empty.&#39;);
+  final trimmed = id.trim();
+  if (trimmed.isEmpty) {
+    throw ArgumentError.value(
+        id, &#39;id&#39;, &#39;TrustPin instance id cannot be empty&#39;);
+  }
+  if (trimmed == &#39;default&#39;) {
+    throw ArgumentError.value(
+        id, &#39;id&#39;, &#39;use TrustPin.shared to access the default instance&#39;);
+  }
   return _instances.putIfAbsent(id, () =&gt; TrustPin._(id));
 }</code></pre>
 </section>
@@ -110,7 +121,7 @@ await pin.verify('api.example.com', pem);
 <footer>
   <span class="no-break">
     trustpin_sdk
-      7.1.1
+      8.0.0
   </span>
   
 </footer>
