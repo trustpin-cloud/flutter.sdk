@@ -3,10 +3,9 @@
 [![pub package](https://img.shields.io/pub/v/trustpin_attest.svg)](https://pub.dev/packages/trustpin_attest)
 
 Prove to your API that a request comes from your genuine app on a genuine
-device that meets your policy. The device attests once per device key to
-**your own** TrustPin verifier, then renews a short-lived token cheaply. The
-token travels in the `TrustPin-Attestation` header, and your API or gateway
-verifies it.
+device that meets your policy. The app obtains a token from **your own**
+TrustPin verifier; the token travels in the `TrustPin-Attestation` header,
+and your API or gateway verifies it.
 
 | Platform | Minimum | Evidence |
 |---|---|---|
@@ -14,14 +13,11 @@ verifies it.
 | macOS | 13 | Apple App Attest |
 | Android | API 25 | Android Key Attestation; Play Integrity where Google Play services exist |
 
-This package wraps the native TrustPin attestation modules
-(`TrustPinAttestKit` on iOS and macOS, `cloud.trustpin:kotlin-attest` on
-Android) and works with the [`trustpin_sdk`](https://pub.dev/packages/trustpin_sdk)
-pinning package, which it requires: the SDK pins its calls to your verifier.
+This package works with the [`trustpin_sdk`](https://pub.dev/packages/trustpin_sdk)
+pinning package, which it requires.
 
-Attestation is not runtime protection: it doesn't detect hooking, debugging,
-tampering, root or jailbreak. Setup, the policy, deploying the verifier and
-verifying tokens in your API are covered at
+Attestation is not runtime protection. Setup, the policy, deploying the
+verifier and verifying tokens in your API are covered at
 [docs.trustpin.cloud](https://docs.trustpin.cloud).
 
 ## Installation
@@ -54,12 +50,8 @@ README, "Migrating to 8.0.0").
 
 - **The policy:** in the TrustPin console, list your app (Team ID and bundle
   ID, or package name and signing-certificate digests) and publish the policy.
-- **Your verifier:** deployed and reachable from the app, and its host
-  registered as a domain of your TrustPin project, because verifier calls are
-  pinned. In strict mode an unregistered verifier host fails every call
-  (`VERIFIER_UNAVAILABLE`) and no header is sent. It must speak contract
-  version 2 or newer (verifier 1.0.0 or later); an older one is refused
-  (`VERIFIER_INCOMPATIBLE`).
+- **Your verifier:** version 1.0.0 or later, deployed and reachable from the
+  app, and its host registered as a domain of your TrustPin project.
 - **iOS and macOS:** add the **App Attest** capability to the Runner target.
   It adds the entitlement `com.apple.developer.devicecheck.appattest-environment`:
   `development` for builds run from Xcode, `production` for TestFlight and
@@ -91,13 +83,11 @@ Add the attestation keys to the configuration files the pinning setup reads:
 }
 ```
 
-Add `"google_cloud_project_number"` only when your policy uses Play Integrity:
-with a number, the app contacts Google Play services from setup on.
+Add `"google_cloud_project_number"` only when your policy uses Play Integrity.
 
-- The verifier URL must be `https://` on a host name, without credentials,
-  query or fragment. IP addresses are refused.
-- Attested hosts: one to fifty host names, each exact or `*.example.com` for
-  exactly one label. Only these hosts ever receive the header.
+- The verifier URL is an `https://` URL.
+- Attested hosts: exact host names or `*.example.com`. Only these hosts ever
+  receive the header.
 - Write host names in ASCII form: an internationalized name in its `xn--`
   form. A host written in Unicode makes setup fail with
   `INVALID_CONFIGURATION`, and a request whose host is written in Unicode is
@@ -119,9 +109,8 @@ await TrustPinAttest.shared.bindToHeader('Authorization');
 await TrustPinAttest.shared.prefetch();
 ```
 
-`setup` makes no verifier call: it validates the configuration and loads a
-device key from an earlier launch. A second call throws `ALREADY_INITIALIZED`.
-`prefetch()` never throws.
+A second `setup` call throws `ALREADY_INITIALIZED`. `prefetch()` never
+throws.
 
 Named instances pair with pinning instances of the same id:
 `TrustPinAttest.instance('id')` with `TrustPin.instance('id')`, which must be
@@ -135,14 +124,11 @@ set up first.
 
 Each clears the other. `setTokenBinding(null)` removes the fixed binding
 only; `bindToHeader(null)` stops header binding and also clears a fixed
-binding. Only a SHA-256 of the value leaves the device. A
-binding change renews the token with the existing device key; it's not a new
-attestation.
+binding.
 
 If your policy has **Require token binding** on, no token exists until a
-binding is known: the state is failed with `BINDING_REQUIRED` and no retry
-time. That's expected before sign-in, and attestation resumes as soon as a
-binding is set.
+binding is known: the state is failed with `BINDING_REQUIRED`. That's
+expected before sign-in, and attestation resumes as soon as a binding is set.
 
 ## Send the header
 
@@ -159,12 +145,9 @@ final dio = Dio()..httpClientAdapter = TrustPinDioAdapter();
 
 - The header is added by the platform's HTTP client the request goes
   through, so it does not appear in the request headers your Dart code sees.
-- Requests are never failed by the SDK: when no token is ready in a short,
-  bounded time, the request goes out **without** the header, and your API
-  decides.
+- Requests are never failed by the SDK: when no token is ready, the request
+  goes out **without** the header, and your API decides.
 - A header the request already carries is never replaced.
-- A redirect never carries the header to another host: each redirect hop gets
-  the header for its own URL.
 
 For other HTTP clients:
 
@@ -179,13 +162,12 @@ and `TrustPin.shared.redirectedRequestHeaders(...)` for each redirect hop.
 TrustPin does not pin those other clients. For non-HTTP transports (gRPC,
 WebSockets), `await TrustPinAttest.shared.getToken()` and send it in the
 `TrustPin-Attestation` header; these connections are not pinned either.
-Binding the token to the session keeps a token useless outside it.
 
 ## Sensitive operations: assertions
 
 For an operation that must come from this device, such as a payment, send an
-assertion next to the token. It binds the device's attested key to a SHA-256
-digest of your choice, typically the request body:
+assertion next to the token. It is bound to a SHA-256 digest of your choice,
+typically the request body:
 
 ```dart
 import 'package:crypto/crypto.dart';
@@ -211,10 +193,7 @@ await client.post(url, headers: headers, body: body);
 
 ## Verify the token in your API
 
-Your API verifies the token against your verifier's JWKS: signature (`ES256`),
-type `trustpin-attest+jwt`, issuer, audience and expiry, the project
-(`tp.prj`), the binding, and that it isn't a debug token in production. In
-monitor mode, a `fail` result is expected: log `tp.reasons` and allow. See
+Your API verifies the token with your verifier's keys. See
 [docs.trustpin.cloud](https://docs.trustpin.cloud).
 
 ## Simulators, emulators and debug tokens
@@ -236,12 +215,10 @@ flutter run --dart-define=TRUSTPIN_DEBUG_TOKEN=<token>
 - It's used on the iOS simulator and in debuggable Android builds
   (emulators and devices), never on iOS devices or macOS, and never sent in
   release builds.
-- On Android, a debug token identifies the app by the package name it runs
-  under, so a debug build with an `applicationIdSuffix` must be listed in the
-  policy as its own package.
+- On Android, a debug build with an `applicationIdSuffix` must be listed in
+  the policy as its own package.
 - Your policy (**Allow debug tokens**) and your verifier must both allow
-  debug tokens. Their tokens carry `tp.env` `debug`, which production APIs
-  refuse.
+  debug tokens. Production APIs refuse debug tokens.
 
 ## State, errors and logging
 
@@ -259,11 +236,9 @@ TrustPinAttest.shared.stateChanges.listen((state) {
 ```
 
 - `stateChanges` emits the current state first, then every change.
-- `events` reports what the SDK did, for your monitoring: keys generated or
-  replaced, attestations and renewals with their durations, refusals and
-  waits with their end, unsupported devices, an unreachable verifier, and
-  assertions. Events never contain a token, a key or a device identifier.
-  New event types can appear in a minor release: keep a default case.
+- `events` reports what the SDK did, for your monitoring. Events never
+  contain a token, a key or a device identifier. New event types can appear
+  in a minor release: keep a default case.
 
 ```dart
 TrustPinAttest.shared.events.listen((event) {
@@ -273,10 +248,9 @@ TrustPinAttest.shared.events.listen((event) {
 });
 ```
 
-- After a failure no timer runs: nothing is tried before `retryAt`, and the
-  next request, `getToken()` or `prefetch()` after it starts a new attempt. A
-  `null` `retryAt` means no new attempt in this launch, until `reset()` or a
-  restart, except `BINDING_REQUIRED`, which resumes once a binding is set.
+- After a failure, `retryAt` tells when a new attempt can start. A `null`
+  `retryAt` means no new attempt until `reset()` or a restart, except
+  `BINDING_REQUIRED`, which resumes once a binding is set.
 - Errors are `TrustPinAttestException` with a stable `code`:
 
 | Code | Meaning |
@@ -284,11 +258,11 @@ TrustPinAttest.shared.events.listen((event) {
 | `INVALID_CONFIGURATION` | A configuration value was rejected, or the file is missing |
 | `ALREADY_INITIALIZED` | `setup` was called again |
 | `NOT_SET_UP` | Called before `setup` |
-| `UNSUPPORTED_DEVICE` | This device can't attest the app (for example, a Mac without App Attest), or new keys keep failing on it |
+| `UNSUPPORTED_DEVICE` | This device can't attest the app |
 | `EVIDENCE_UNAVAILABLE` | The device can't produce the evidence the policy requires |
 | `BINDING_REQUIRED` | The policy requires a binding and none is set yet |
 | `ATTESTATION_FAILED` | The verifier refused; see `reasons` |
-| `VERIFIER_UNAVAILABLE` | The verifier couldn't be reached, including when strict pinning refuses its host |
+| `VERIFIER_UNAVAILABLE` | The verifier couldn't be reached |
 | `VERIFIER_INCOMPATIBLE` | The verifier is too old for this SDK; update it |
 | `INVALID_DIGEST` | `assertionHeaders` got a digest that isn't 32 bytes |
 
@@ -296,14 +270,12 @@ TrustPinAttest.shared.events.listen((event) {
 
 - Logging is off by default: `setLogLevel(TrustPinAttestLogLevel.debug)` in
   development, and `TrustPinAttest.logs` to route messages. Logs never
-  contain tokens, key certificates, bound values or debug tokens.
-- `reset()` discards the device key, so the token's `sub` changes. It's for
-  support flows, not routine use, and does nothing before setup.
+  contain tokens or debug tokens.
+- `reset()` discards the device key. It's for support flows, not routine
+  use, and does nothing before setup.
 
-## Backups and privacy
+## Privacy
 
-- Device keys and key certificates are never backed up or synced: a restored
-  app attests again.
 - Evidence and tokens go only to your verifier, nothing to TrustPin.
 - iOS and macOS: the Swift package ships a privacy manifest (no tracking, no
   collected data).
