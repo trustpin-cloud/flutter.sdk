@@ -163,7 +163,7 @@ supported.
 ### iOS Requirements
 
 - **Minimum iOS Version**: 15.0+
-- **Xcode**: 16.3+
+- **Xcode**: 26.3+
 - **Swift**: 6.1+
 - **Native Dependencies**: TrustPinKit 8.0.x, through Swift Package Manager
 
@@ -173,7 +173,7 @@ signed there as described under [macOS Requirements](#macos-requirements).
 ### macOS Requirements
 
 - **Minimum macOS Version**: 13.0+
-- **Xcode**: 16.3+
+- **Xcode**: 26.3+
 - **Swift**: 6.1+
 - **Native Dependencies**: TrustPinKit 8.0.x, through Swift Package Manager
 
